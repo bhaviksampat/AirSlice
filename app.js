@@ -76,9 +76,25 @@ const STAR_FRUIT = {
 
 const STORAGE_KEY_ARCADE = "airslice_best_arcade_v1";
 const STORAGE_KEY_ZEN = "airslice_best_zen_v1";
+const STORAGE_KEY_KIDS = "airslice_best_kids_v1";
 const ZEN_DURATION = 60;
 const PALM_PAUSE_HOLD_MS = 950;
 const SHOCKWAVE_COOLDOWN = 4.5;
+const KIDS_CONFIG = {
+  label: "Kids",
+  gravity: 470,
+  spawnBase: 1.55,
+  spawnMin: 1.15,
+  spawnRampSec: 60,
+  doubleChanceBase: 0.35,
+  doubleChanceRamp: 0.25,
+  tripleChanceRamp: 0.15,
+  starChance: 0.18,
+  fruitScale: 1.35,
+  scoreMult: 1,
+};
+const KIDS_CHEERS = ["YAY!", "AWESOME!", "SUPER!", "NICE!", "WOOHOO!", "STAR!"];
+const CONFETTI_COLORS = ["#ffd166", "#ff4d8d", "#38f8d4", "#60a5fa", "#c084fc", "#4ade80"];
 const DIFFICULTY_CONFIG = {
   easy: {
     label: "Easy",
@@ -151,6 +167,7 @@ const comboText = document.getElementById("comboText");
 const livesDisplay = document.getElementById("livesDisplay");
 const timerDisplay = document.getElementById("timerDisplay");
 const timerVal = document.getElementById("timerVal");
+const freePlayBadge = document.getElementById("freePlayBadge");
 const difficultyBadge = document.getElementById("difficultyBadge");
 
 const toggleBgBtn = document.getElementById("toggleBgBtn");
@@ -178,9 +195,12 @@ const startHandBtn = document.getElementById("startHandBtn");
 const startMouseBtn = document.getElementById("startMouseBtn");
 const statusMsg = document.getElementById("statusMsg");
 const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+const diffSwitch = document.getElementById("diffSwitch");
 const diffButtons = Array.from(document.querySelectorAll(".diff-btn"));
+const kidsNote = document.getElementById("kidsNote");
 const startBestArcade = document.getElementById("startBestArcade");
 const startBestZen = document.getElementById("startBestZen");
+const startBestKids = document.getElementById("startBestKids");
 
 const resumeBtn = document.getElementById("resumeBtn");
 const restartPauseBtn = document.getElementById("restartPauseBtn");
@@ -422,11 +442,16 @@ function playShockwaveSound() {
 }
 
 // Storage helpers (scoped per mode + difficulty)
+function getActiveConfig() {
+  return mode === "kids" ? KIDS_CONFIG : getDiffConfig();
+}
+
 function getDiffConfig() {
   return DIFFICULTY_CONFIG[difficultyLevel] || DIFFICULTY_CONFIG.medium;
 }
 
 function getStorageKey(m, diff = difficultyLevel) {
+  if (m === "kids") return STORAGE_KEY_KIDS;
   if (diff === "medium") {
     return m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
   }
@@ -442,14 +467,26 @@ function setBest(m, value, diff = difficultyLevel) {
 }
 
 function updateDifficultyBadge() {
+  if (mode === "kids") {
+    difficultyBadge.classList.add("hidden");
+    return;
+  }
+  difficultyBadge.classList.remove("hidden");
   const cfg = getDiffConfig();
   difficultyBadge.textContent = cfg.label.toUpperCase();
   difficultyBadge.className = `diff-badge ${difficultyLevel}`;
 }
 
+function updateModeVisibility() {
+  const isKids = mode === "kids";
+  diffSwitch.classList.toggle("hidden", isKids);
+  kidsNote.classList.toggle("hidden", !isKids);
+}
+
 function refreshBestLabels() {
   startBestArcade.textContent = String(getBest("arcade", difficultyLevel));
   startBestZen.textContent = String(getBest("zen", difficultyLevel));
+  startBestKids.textContent = String(getBest("kids"));
   bestVal.textContent = String(getBest(mode, difficultyLevel));
 }
 
@@ -920,11 +957,17 @@ function resetRoundState() {
 
   if (mode === "zen") {
     livesDisplay.classList.add("hidden");
+    freePlayBadge.classList.add("hidden");
     timerDisplay.classList.remove("hidden");
     timerVal.textContent = String(ZEN_DURATION);
+  } else if (mode === "kids") {
+    livesDisplay.classList.add("hidden");
+    timerDisplay.classList.add("hidden");
+    freePlayBadge.classList.remove("hidden");
   } else {
     livesDisplay.classList.remove("hidden");
     timerDisplay.classList.add("hidden");
+    freePlayBadge.classList.add("hidden");
   }
 }
 
@@ -1055,13 +1098,14 @@ function endGame(reasonTitle, reasonText) {
   gameOverOverlay.classList.remove("hidden");
 }
 
-// Spawning (scaled by selected difficulty + elapsed time ramp)
+// Spawning (scaled by selected mode/difficulty + elapsed time ramp)
 function spawnWave() {
-  const cfg = getDiffConfig();
+  const cfg = getActiveConfig();
   const ramp = Math.min(1, elapsedPlayTime / cfg.spawnRampSec);
   const count = Math.random() < cfg.doubleChanceBase + ramp * cfg.doubleChanceRamp ? 2 : 1;
   const extraTriple = Math.random() < ramp * cfg.tripleChanceRamp ? 1 : 0;
-  const extraQuad = difficultyLevel === "hard" && Math.random() < ramp * 0.25 ? 1 : 0;
+  const extraQuad =
+    mode !== "kids" && difficultyLevel === "hard" && Math.random() < ramp * 0.25 ? 1 : 0;
   const total = count + extraTriple + extraQuad;
 
   for (let i = 0; i < total; i++) {
@@ -1102,7 +1146,8 @@ function spawnWave() {
       vy,
       gravity,
       rotation: Math.random() * Math.PI * 2,
-      vRot: (Math.random() - 0.5) * (difficultyLevel === "hard" ? 5.6 : 4.2),
+      vRot:
+        (Math.random() - 0.5) * (mode === "kids" ? 2.4 : difficultyLevel === "hard" ? 5.6 : 4.2),
       radius: type.radius * mobileScale * cfg.fruitScale,
       type,
       isBomb,
@@ -1175,12 +1220,17 @@ function sliceFruit(fruit, sliceAngle) {
   if (comboCount > maxCombo) maxCombo = comboCount;
 
   const multiplier = comboCount >= 3 ? Math.min(4, Math.floor(comboCount / 2) + 1) : 1;
-  const gained = Math.round(fruit.type.points * multiplier * getDiffConfig().scoreMult);
+  const gained = Math.round(fruit.type.points * multiplier * getActiveConfig().scoreMult);
   score += gained;
   scoreVal.textContent = String(score);
 
   if (score > getBest(mode)) {
     bestVal.textContent = String(score);
+    // Persist immediately in endless Kids Mode so kids never lose a high score
+    if (mode === "kids") {
+      setBest("kids", score);
+      startBestKids.textContent = String(score);
+    }
   }
 
   if (comboCount >= 2) {
@@ -1189,18 +1239,37 @@ function sliceFruit(fruit, sliceAngle) {
   }
 
   playSliceSound(comboCount, Boolean(fruit.type.isBonus));
-  addBurst(fruit.x, fruit.y, fruit.type.juice, fruit.type.isBonus ? 28 : 18);
-
-  const label = fruit.type.isBonus ? `★ +${gained}` : `+${gained}`;
-  addPopup(
-    fruit.x,
-    fruit.y - 10,
-    label,
-    fruit.type.isBonus ? "#ffd166" : "#ffffff",
-    fruit.type.isBonus ? 32 : 24
-  );
-  if (comboCount >= 3) {
-    addPopup(fruit.x, fruit.y - 42, `COMBO x${multiplier}!`, "#38f8d4", 22);
+  if (mode === "kids") {
+    for (let i = 0; i < 6; i++) {
+      addBurst(
+        fruit.x,
+        fruit.y,
+        CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        4,
+        360
+      );
+    }
+    const cheer = KIDS_CHEERS[Math.floor(Math.random() * KIDS_CHEERS.length)];
+    addPopup(
+      fruit.x,
+      fruit.y - 12,
+      fruit.type.isBonus ? `★ ${cheer} +${gained}` : `${cheer} +${gained}`,
+      CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+      fruit.type.isBonus ? 34 : 28
+    );
+  } else {
+    addBurst(fruit.x, fruit.y, fruit.type.juice, fruit.type.isBonus ? 28 : 18);
+    const label = fruit.type.isBonus ? `★ +${gained}` : `+${gained}`;
+    addPopup(
+      fruit.x,
+      fruit.y - 10,
+      label,
+      fruit.type.isBonus ? "#ffd166" : "#ffffff",
+      fruit.type.isBonus ? 32 : 24
+    );
+    if (comboCount >= 3) {
+      addPopup(fruit.x, fruit.y - 42, `COMBO x${multiplier}!`, "#38f8d4", 22);
+    }
   }
 
   // Flash + subtle shake
@@ -1237,7 +1306,8 @@ function checkSlices(x1, y1, x2, y2) {
 
   for (const fruit of fruits) {
     if (fruit.sliced) continue;
-    const hitRadius = fruit.radius * (fruit.isBomb ? 0.85 : 1.2); // slightly forgiving on fruits, fair on bombs
+    const hitRadius =
+      fruit.radius * (fruit.isBomb ? 0.85 : mode === "kids" ? 1.35 : 1.2); // extra forgiving in Kids Mode
     if (segmentIntersectsCircle(x1, y1, x2, y2, fruit.x, fruit.y, hitRadius)) {
       sliceFruit(fruit, angle);
       if (phase !== "playing") return;
@@ -1327,7 +1397,7 @@ function update(dt) {
   spawnTimer -= worldDt;
   if (spawnTimer <= 0) {
     spawnWave();
-    const cfg = getDiffConfig();
+    const cfg = getActiveConfig();
     const ramp = Math.min(1, elapsedPlayTime / cfg.spawnRampSec);
     spawnTimer =
       Math.max(cfg.spawnMin, cfg.spawnBase - ramp * (cfg.spawnBase - cfg.spawnMin)) +
@@ -1860,6 +1930,8 @@ modeButtons.forEach((btn) => {
     btn.classList.add("active");
     btn.setAttribute("aria-checked", "true");
     mode = btn.dataset.mode;
+    updateModeVisibility();
+    updateDifficultyBadge();
     refreshBestLabels();
   });
 });

@@ -403,9 +403,37 @@ body {
 
 .mode-switch {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
   margin-bottom: 12px;
+}
+
+.mode-btn.active[data-mode="kids"] {
+  border-color: #f472b6;
+  background: linear-gradient(135deg, rgba(244, 114, 182, 0.2), rgba(250, 204, 21, 0.16));
+  box-shadow: 0 0 18px rgba(244, 114, 182, 0.28);
+}
+
+.kids-note {
+  margin-bottom: 20px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(244, 114, 182, 0.14), rgba(56, 248, 212, 0.12));
+  border: 1px solid rgba(244, 114, 182, 0.35);
+  color: #fce7f3;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.free-play-badge {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #1a1026;
+  background: linear-gradient(90deg, #ffd166, #ff85b3, #72efdd);
+  box-shadow: 0 0 18px rgba(255, 133, 179, 0.45);
 }
 
 .diff-switch {
@@ -580,8 +608,9 @@ body {
 .best-footer {
   margin-top: 12px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 20px;
+  gap: 8px 18px;
   font-size: 12px;
   color: var(--muted);
 }
