@@ -62,6 +62,31 @@
       <span id="trackingText">Hand ready</span>
     </div>
 
+    <!-- Live multi-gesture indicator dock (shown in hand tracking mode) -->
+    <div id="gestureDock" class="gesture-dock hidden" aria-label="Recognized hand gestures">
+      <div class="gesture-pill" data-gesture="POINT">
+        <span class="emoji">☝️</span>
+        <span>Slice</span>
+      </div>
+      <div class="gesture-pill" data-gesture="FIST">
+        <span class="emoji">✊</span>
+        <span>Slow-Mo</span>
+      </div>
+      <div class="gesture-pill" data-gesture="PEACE">
+        <span class="emoji">✌️</span>
+        <span>Shockwave</span>
+        <div id="shockwaveCooldownBar" class="cooldown-bar"></div>
+      </div>
+      <div class="gesture-pill" data-gesture="PINCH">
+        <span class="emoji">🤏</span>
+        <span>Magnet</span>
+      </div>
+      <div class="gesture-pill" data-gesture="PALM">
+        <span class="emoji">🖐️</span>
+        <span>Pause</span>
+      </div>
+    </div>
+
     <!-- Start Overlay -->
     <section id="startOverlay" class="overlay">
       <div class="card hero-card">
@@ -75,11 +100,11 @@
         </p>
 
         <div class="mode-switch" role="radiogroup" aria-label="Game mode">
-          <button class="mode-btn active" data-mode="arcade">
+          <button class="mode-btn active" role="radio" aria-checked="true" data-mode="arcade">
             <strong>Arcade</strong>
             <span>3 lives • Bombs active</span>
           </button>
-          <button class="mode-btn" data-mode="zen">
+          <button class="mode-btn" role="radio" aria-checked="false" data-mode="zen">
             <strong>Zen</strong>
             <span>60s sprint • No bombs</span>
           </button>
@@ -97,9 +122,11 @@
         <p id="statusMsg" class="status-msg"></p>
 
         <div class="tips">
-          <span>☝️ <b>Index finger</b> slices</span>
-          <span>🖐️ <b>Hold open palm</b> pauses</span>
-          <span>⭐ <b>Golden star</b> = +30 bonus</span>
+          <span>☝️ <b>Point</b> slices</span>
+          <span>✊ <b>Fist</b> slow-mo</span>
+          <span>✌️ <b>Peace</b> shockwave</span>
+          <span>🤏 <b>Pinch</b> magnet</span>
+          <span>🖐️ <b>Open palm</b> pause</span>
         </div>
 
         <div class="best-footer">

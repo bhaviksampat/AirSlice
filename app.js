@@ -78,7 +78,16 @@ const STORAGE_KEY_ARCADE = "airslice_best_arcade_v1";
 const STORAGE_KEY_ZEN = "airslice_best_zen_v1";
 const ZEN_DURATION = 60;
 const MAX_LIVES = 3;
-const PALM_PAUSE_HOLD_MS = 1050;
+const PALM_PAUSE_HOLD_MS = 950;
+const SHOCKWAVE_COOLDOWN = 4.5;
+const GESTURE_META = {
+  POINT: { emoji: "☝️", label: "SLICE", color: "#38f8d4" },
+  FIST: { emoji: "✊", label: "SLOW-MO", color: "#60a5fa" },
+  PEACE: { emoji: "✌️", label: "SHOCKWAVE", color: "#ff4d8d" },
+  PINCH: { emoji: "🤏", label: "MAGNET", color: "#c084fc" },
+  PALM: { emoji: "🖐️", label: "HOLD PAUSE", color: "#ffd166" },
+  NONE: { emoji: "✋", label: "READY", color: "#e2e8f0" },
+};
 
 // DOM refs
 const video = document.getElementById("webcam");
@@ -104,6 +113,9 @@ const pauseIcon = document.getElementById("pauseIcon");
 
 const trackingChip = document.getElementById("trackingChip");
 const trackingText = document.getElementById("trackingText");
+const gestureDock = document.getElementById("gestureDock");
+const gesturePills = Array.from(document.querySelectorAll(".gesture-pill"));
+const shockwaveCooldownBar = document.getElementById("shockwaveCooldownBar");
 
 const startOverlay = document.getElementById("startOverlay");
 const loadingOverlay = document.getElementById("loadingOverlay");
@@ -168,16 +180,25 @@ let halves = [];
 let particles = [];
 let popups = [];
 let bladeTrail = []; // { x, y, life }
+let shockwaves = []; // { x, y, r, maxR, life }
 let ambientDots = [];
 
 // Pointer / Hand tracking state
 let handLandmarker = null;
 let mediaStream = null;
 let lastVideoTime = -1;
+let lastDetectTs = 0;
+let trackingErrorShown = false;
 let latestLandmarks = null;
 let handVisible = false;
 let smoothedTip = null;
 let prevTip = null;
+let palmCenter = null;
+let activeGesture = "NONE";
+let gestureHistory = [];
+let slowMoActive = false;
+let magnetActive = false;
+let shockwaveCooldown = 0;
 let mouseDown = false;
 let mousePos = null;
 let palmHoldStart = null;
@@ -314,6 +335,22 @@ function playTickSound() {
   osc.stop(now + 0.09);
 }
 
+function playShockwaveSound() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(520, now);
+  osc.frequency.exponentialRampToValueAtTime(90, now + 0.38);
+  gain.gain.setValueAtTime(0.22, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.44);
+}
+
 // Storage helpers
 function getBest(m) {
   const key = m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
@@ -420,9 +457,9 @@ async function initHandTracking() {
         },
         runningMode: "VIDEO",
         numHands: 1,
-        minHandDetectionConfidence: 0.55,
-        minHandPresenceConfidence: 0.55,
-        minTrackingConfidence: 0.5,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.4,
       });
     } catch {
       // Graceful CPU fallback for devices where WebGL delegate fails
@@ -433,9 +470,9 @@ async function initHandTracking() {
         },
         runningMode: "VIDEO",
         numHands: 1,
-        minHandDetectionConfidence: 0.55,
-        minHandPresenceConfidence: 0.55,
-        minTrackingConfidence: 0.5,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.4,
       });
     }
   }
@@ -451,20 +488,106 @@ function stopCamera() {
   handVisible = false;
   smoothedTip = null;
   prevTip = null;
+  palmCenter = null;
+  activeGesture = "NONE";
+  gestureHistory = [];
+  slowMoActive = false;
+  magnetActive = false;
+  trackingErrorShown = false;
 }
 
-// Detect open palm (all 4 fingers clearly extended)
-function isOpenPalm(landmarks) {
+// Classify hand gesture from MediaPipe's 21 normalized 3D landmarks
+function classifyGesture(landmarks) {
   const wrist = landmarks[0];
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const extended = (tip, pip) => dist(landmarks[tip], wrist) > dist(landmarks[pip], wrist) * 1.18;
-  return (
-    extended(8, 6) &&
-    extended(12, 10) &&
-    extended(16, 14) &&
-    extended(20, 18) &&
-    dist(landmarks[4], landmarks[17]) > dist(landmarks[3], landmarks[17]) * 1.1
-  );
+  const palmSize = Math.max(0.05, dist(wrist, landmarks[9]));
+
+  // Check if finger is clearly extended vs curled using wrist distance ratio
+  const isExtended = (tip, pip) => dist(landmarks[tip], wrist) > dist(landmarks[pip], wrist) * 1.12;
+  const isCurled = (tip, pip) => dist(landmarks[tip], wrist) < dist(landmarks[pip], wrist) * 1.05;
+
+  const indexExt = isExtended(8, 6);
+  const middleExt = isExtended(12, 10);
+  const ringExt = isExtended(16, 14);
+  const pinkyExt = isExtended(20, 18);
+
+  const indexCurled = isCurled(8, 6);
+  const middleCurled = isCurled(12, 10);
+  const ringCurled = isCurled(16, 14);
+  const pinkyCurled = isCurled(20, 18);
+
+  const thumbOut = dist(landmarks[4], landmarks[17]) > dist(landmarks[3], landmarks[17]) * 1.08;
+  const pinchDist = dist(landmarks[4], landmarks[8]) / palmSize;
+
+  // 1. PINCH (thumb & index tips touching, at least one other finger relaxed/out so it isn't a fist)
+  if (pinchDist < 0.34 && (middleExt || ringExt || pinkyExt)) {
+    return "PINCH";
+  }
+
+  // 2. PEACE (index + middle up, ring + pinky down)
+  if (indexExt && middleExt && ringCurled && pinkyCurled) {
+    return "PEACE";
+  }
+
+  // 3. FIST (all 4 fingers curled)
+  if (indexCurled && middleCurled && ringCurled && pinkyCurled) {
+    return "FIST";
+  }
+
+  // 4. OPEN PALM (all 4 fingers + thumb open)
+  if (indexExt && middleExt && ringExt && pinkyExt && thumbOut) {
+    return "PALM";
+  }
+
+  // 5. POINT (index extended, default slicing pose)
+  if (indexExt) {
+    return "POINT";
+  }
+
+  return "POINT";
+}
+
+function getSmoothedGesture(rawGesture) {
+  gestureHistory.push(rawGesture);
+  if (gestureHistory.length > 5) gestureHistory.shift();
+
+  const counts = {};
+  let best = rawGesture;
+  let bestCount = 0;
+  for (const g of gestureHistory) {
+    counts[g] = (counts[g] || 0) + 1;
+    if (counts[g] > bestCount) {
+      bestCount = counts[g];
+      best = g;
+    }
+  }
+  return best;
+}
+
+function updateGestureDock() {
+  if (inputMode !== "hand") return;
+  for (const pill of gesturePills) {
+    const g = pill.dataset.gesture;
+    pill.classList.toggle("active", handVisible && activeGesture === g);
+    if (g === "PEACE") {
+      pill.classList.toggle("cooling", shockwaveCooldown > 0.05);
+    }
+  }
+  const cdPct = Math.min(100, (shockwaveCooldown / SHOCKWAVE_COOLDOWN) * 100);
+  shockwaveCooldownBar.style.width = `${cdPct}%`;
+}
+
+function triggerShockwave(cx, cy) {
+  if (shockwaveCooldown > 0 || phase !== "playing") return;
+  shockwaveCooldown = SHOCKWAVE_COOLDOWN;
+  const maxR = Math.min(width, height) * 0.48;
+  shockwaves.push({ x: cx, y: cy, r: 24, maxR, life: 1 });
+  addBurst(cx, cy, "#ff4d8d", 26, 460);
+  addPopup(cx, cy - 55, "✌️ SHOCKWAVE!", "#ff4d8d", 30);
+  screenShake = Math.max(screenShake, 12);
+  flashAlpha = Math.max(flashAlpha, 0.25);
+  flashColor = "#ff4d8d";
+  playShockwaveSound();
 }
 
 // Update hand detection
@@ -473,12 +596,46 @@ function processHandFrame(nowMs) {
   if (video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
 
-  const results = handLandmarker.detectForVideo(video, nowMs);
+  // Enforce strictly monotonic integer timestamps required by MediaPipe VIDEO mode
+  const detectTs = Math.max(lastDetectTs + 1, Math.round(performance.now()));
+  lastDetectTs = detectTs;
+
+  let results;
+  try {
+    results = handLandmarker.detectForVideo(video, detectTs);
+  } catch (err) {
+    if (!trackingErrorShown) {
+      trackingErrorShown = true;
+      console.error("MediaPipe detectForVideo error:", err);
+      trackingChip.classList.remove("detected", "mouse");
+      trackingText.textContent = "Tracking hiccup — retrying...";
+    }
+    return;
+  }
+
   if (results && results.landmarks && results.landmarks.length > 0) {
     latestLandmarks = results.landmarks[0];
     handVisible = true;
+    activeGesture = getSmoothedGesture(classifyGesture(latestLandmarks));
 
-    const rawTip = landmarkToCanvas(latestLandmarks[8]);
+    const rawCenter = landmarkToCanvas(latestLandmarks[9]);
+    if (!palmCenter) {
+      palmCenter = { x: rawCenter.x, y: rawCenter.y };
+    } else {
+      palmCenter.x += (rawCenter.x - palmCenter.x) * 0.45;
+      palmCenter.y += (rawCenter.y - palmCenter.y) * 0.45;
+    }
+
+    // Use index tip (8) normally, pinch midpoint during PINCH
+    const tipSource =
+      activeGesture === "PINCH"
+        ? {
+            x: (latestLandmarks[4].x + latestLandmarks[8].x) * 0.5,
+            y: (latestLandmarks[4].y + latestLandmarks[8].y) * 0.5,
+          }
+        : latestLandmarks[8];
+
+    const rawTip = landmarkToCanvas(tipSource);
     if (!smoothedTip) {
       smoothedTip = { x: rawTip.x, y: rawTip.y };
       prevTip = { x: rawTip.x, y: rawTip.y };
@@ -486,19 +643,46 @@ function processHandFrame(nowMs) {
       prevTip = { x: smoothedTip.x, y: smoothedTip.y };
       // Adaptive smoothing: faster moves stay snappy, slow moves stay steady
       const jump = Math.hypot(rawTip.x - smoothedTip.x, rawTip.y - smoothedTip.y);
-      const alpha = Math.min(0.85, Math.max(0.42, jump / 55));
+      const alpha = Math.min(0.88, Math.max(0.42, jump / 50));
       smoothedTip.x += (rawTip.x - smoothedTip.x) * alpha;
       smoothedTip.y += (rawTip.y - smoothedTip.y) * alpha;
     }
 
-    // Add to blade trail during active play
+    const moveDist = Math.hypot(smoothedTip.x - prevTip.x, smoothedTip.y - prevTip.y);
+
+    // Apply live gesture powers
     if (phase === "playing") {
-      const moveDist = Math.hypot(smoothedTip.x - prevTip.x, smoothedTip.y - prevTip.y);
-      bladeTrail.push({ x: smoothedTip.x, y: smoothedTip.y, life: 1 });
-      if (moveDist > 26) playWhooshSound();
+      slowMoActive = activeGesture === "FIST";
+      magnetActive = activeGesture === "PINCH";
+
+      if (activeGesture === "PEACE" && shockwaveCooldown <= 0) {
+        triggerShockwave(palmCenter.x, palmCenter.y);
+      }
+
+      // Add to blade trail whenever moving or pointing
+      if (activeGesture !== "FIST" && activeGesture !== "PINCH") {
+        bladeTrail.push({ x: smoothedTip.x, y: smoothedTip.y, life: 1 });
+        if (moveDist > 26) playWhooshSound();
+      }
 
       // Open palm held steadily pauses the game
-      if (isOpenPalm(latestLandmarks) && moveDist < 12) {
+      if (activeGesture === "PALM" && moveDist < 22) {
+        if (palmHoldStart === null) palmHoldStart = nowMs;
+        palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
+        if (palmHoldProgress >= 1) {
+          palmHoldStart = null;
+          palmHoldProgress = 0;
+          togglePause();
+        }
+      } else {
+        palmHoldStart = null;
+        palmHoldProgress = 0;
+      }
+    } else if (phase === "paused") {
+      slowMoActive = false;
+      magnetActive = false;
+      // Hold open palm while paused to resume hands-free!
+      if (activeGesture === "PALM") {
         if (palmHoldStart === null) palmHoldStart = nowMs;
         palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
         if (palmHoldProgress >= 1) {
@@ -511,23 +695,40 @@ function processHandFrame(nowMs) {
         palmHoldProgress = 0;
       }
     } else {
+      slowMoActive = false;
+      magnetActive = false;
       palmHoldStart = null;
       palmHoldProgress = 0;
     }
 
+    const meta = GESTURE_META[activeGesture] || GESTURE_META.NONE;
     trackingChip.classList.add("detected");
     trackingChip.classList.remove("mouse");
-    trackingText.textContent = palmHoldProgress > 0.15 ? "Hold palm to pause..." : "Hand locked";
+    if (palmHoldProgress > 0.12) {
+      trackingText.textContent =
+        phase === "paused" ? "🖐️ Hold open palm to resume..." : "🖐️ Hold open palm to pause...";
+    } else if (activeGesture === "PEACE" && shockwaveCooldown > 0.05) {
+      trackingText.textContent = `✌️ Shockwave recharging (${shockwaveCooldown.toFixed(1)}s)`;
+    } else {
+      trackingText.textContent = `${meta.emoji} ${meta.label}`;
+    }
   } else {
     latestLandmarks = null;
     handVisible = false;
     prevTip = null;
     smoothedTip = null;
+    palmCenter = null;
+    activeGesture = "NONE";
+    gestureHistory = [];
+    slowMoActive = false;
+    magnetActive = false;
     palmHoldStart = null;
     palmHoldProgress = 0;
     trackingChip.classList.remove("detected", "mouse");
-    trackingText.textContent = "Show your hand to slice";
+    trackingText.textContent = "Show your hand to the camera";
   }
+
+  updateGestureDock();
 }
 
 // Game lifecycle
@@ -552,6 +753,10 @@ function resetRoundState() {
   particles = [];
   popups = [];
   bladeTrail = [];
+  shockwaves = [];
+  slowMoActive = false;
+  magnetActive = false;
+  shockwaveCooldown = 0;
 
   scoreVal.textContent = "0";
   bestVal.textContent = String(getBest(mode));
@@ -587,11 +792,14 @@ function showHudForMode() {
     trackingText.textContent = "Drag or swipe with mouse / touch";
     toggleBgBtn.classList.add("hidden");
     toggleSkeletonBtn.classList.add("hidden");
+    gestureDock.classList.add("hidden");
   } else {
     trackingChip.classList.remove("mouse");
-    trackingText.textContent = "Show your hand to slice";
+    trackingText.textContent = "Show your hand to the camera";
     toggleBgBtn.classList.remove("hidden");
     toggleSkeletonBtn.classList.remove("hidden");
+    gestureDock.classList.remove("hidden");
+    updateGestureDock();
   }
 }
 
@@ -660,10 +868,13 @@ function returnToMenu() {
   phase = "menu";
   hud.classList.add("hidden");
   trackingChip.classList.add("hidden");
+  gestureDock.classList.add("hidden");
   pauseOverlay.classList.add("hidden");
   gameOverOverlay.classList.add("hidden");
   startOverlay.classList.remove("hidden");
   pauseIcon.textContent = "⏸";
+  slowMoActive = false;
+  magnetActive = false;
   refreshBestLabels();
 }
 
@@ -862,12 +1073,12 @@ function sliceFruit(fruit, sliceAngle) {
 
 function checkSlices(x1, y1, x2, y2) {
   const segLen = Math.hypot(x2 - x1, y2 - y1);
-  if (segLen < 6) return;
+  if (segLen < 1.5) return;
   const angle = Math.atan2(y2 - y1, x2 - x1);
 
   for (const fruit of fruits) {
     if (fruit.sliced) continue;
-    const hitRadius = fruit.radius * (fruit.isBomb ? 0.88 : 1.15); // slightly forgiving on fruits, fair on bombs
+    const hitRadius = fruit.radius * (fruit.isBomb ? 0.85 : 1.2); // slightly forgiving on fruits, fair on bombs
     if (segmentIntersectsCircle(x1, y1, x2, y2, fruit.x, fruit.y, hitRadius)) {
       sliceFruit(fruit, angle);
       if (phase !== "playing") return;
@@ -877,6 +1088,12 @@ function checkSlices(x1, y1, x2, y2) {
 
 // Simulation step
 function update(dt) {
+  // Real-time cooldown updates (unaffected by slow-mo)
+  if (shockwaveCooldown > 0) {
+    shockwaveCooldown = Math.max(0, shockwaveCooldown - dt);
+    updateGestureDock();
+  }
+
   // Update ambient floating dots
   for (const d of ambientDots) {
     d.y -= d.vy * dt;
@@ -892,13 +1109,30 @@ function update(dt) {
 
   // Decay blade trail
   for (const pt of bladeTrail) {
-    pt.life -= dt * 5.6;
+    pt.life -= dt * 5.2;
   }
   bladeTrail = bladeTrail.filter((pt) => pt.life > 0);
 
+  // Expand shockwaves and auto-slice fruits (safely skipping bombs!)
+  for (const sw of shockwaves) {
+    sw.r += dt * Math.max(680, sw.maxR * 2.1);
+    sw.life = Math.max(0, 1 - sw.r / sw.maxR);
+    if (phase === "playing") {
+      for (const f of fruits) {
+        if (f.sliced || f.isBomb) continue;
+        const dist = Math.hypot(f.x - sw.x, f.y - sw.y);
+        if (Math.abs(dist - sw.r) < f.radius + 26) {
+          sliceFruit(f, Math.atan2(f.y - sw.y, f.x - sw.x));
+        }
+      }
+    }
+  }
+  shockwaves = shockwaves.filter((sw) => sw.life > 0);
+
   if (phase !== "playing") return;
 
-  elapsedPlayTime += dt;
+  const worldDt = dt * (slowMoActive ? 0.36 : 1);
+  elapsedPlayTime += worldDt;
 
   // Zen countdown
   if (mode === "zen") {
@@ -925,25 +1159,43 @@ function update(dt) {
   }
 
   // Wave spawning
-  spawnTimer -= dt;
+  spawnTimer -= worldDt;
   if (spawnTimer <= 0) {
     spawnWave();
     const difficulty = Math.min(1, elapsedPlayTime / 65);
     spawnTimer = Math.max(0.75, 1.55 - difficulty * 0.65) + Math.random() * 0.35;
   }
 
-  // Check blade slice segment
-  if (inputMode === "hand" && handVisible && prevTip && smoothedTip) {
+  // Check blade slice segment (active in POINT/PEACE/PALM motion, suppressed during FIST slow-mo & PINCH magnet)
+  if (
+    inputMode === "hand" &&
+    handVisible &&
+    prevTip &&
+    smoothedTip &&
+    activeGesture !== "FIST" &&
+    activeGesture !== "PINCH"
+  ) {
     checkSlices(prevTip.x, prevTip.y, smoothedTip.x, smoothedTip.y);
     prevTip = { x: smoothedTip.x, y: smoothedTip.y };
   }
 
-  // Move fruits
+  // Move fruits (and pull toward hand during PINCH magnet gesture)
   for (const f of fruits) {
-    f.x += f.vx * dt;
-    f.y += f.vy * dt;
-    f.vy += f.gravity * dt;
-    f.rotation += f.vRot * dt;
+    if (magnetActive && smoothedTip && !f.isBomb) {
+      const dx = smoothedTip.x - f.x;
+      const dy = smoothedTip.y - f.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 25 && d < Math.min(width, height) * 0.65) {
+        const pull = 1200 * worldDt;
+        f.vx += (dx / d) * pull;
+        f.vy += (dy / d) * pull - f.gravity * 0.65 * worldDt;
+      }
+    }
+
+    f.x += f.vx * worldDt;
+    f.y += f.vy * worldDt;
+    f.vy += f.gravity * worldDt;
+    f.rotation += f.vRot * worldDt;
     if (f.y < height - f.radius) f.enteredView = true;
 
     if (!f.sliced && f.enteredView && f.y > height + f.radius + 30 && f.vy > 0) {
@@ -965,19 +1217,19 @@ function update(dt) {
 
   // Move halves
   for (const h of halves) {
-    h.x += h.vx * dt;
-    h.y += h.vy * dt;
-    h.vy += h.gravity * dt;
-    h.spinAngle += h.vRot * dt;
-    h.life -= dt * 0.75;
+    h.x += h.vx * worldDt;
+    h.y += h.vy * worldDt;
+    h.vy += h.gravity * worldDt;
+    h.spinAngle += h.vRot * worldDt;
+    h.life -= worldDt * 0.75;
   }
   halves = halves.filter((h) => h.life > 0 && h.y < height + 160);
 
   // Particles
   for (const p of particles) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 680 * dt;
+    p.x += p.vx * worldDt;
+    p.y += p.vy * worldDt;
+    p.vy += 680 * worldDt;
     p.life -= p.decay * dt;
   }
   particles = particles.filter((p) => p.life > 0);
@@ -1029,28 +1281,107 @@ function drawBackground() {
 }
 
 function drawHandSkeleton() {
-  if (inputMode !== "hand" || !showSkeleton || !latestLandmarks) return;
+  if (inputMode !== "hand" || !latestLandmarks) return;
 
-  ctx.save();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = "rgba(56, 248, 212, 0.55)";
-  ctx.lineCap = "round";
+  const meta = GESTURE_META[activeGesture] || GESTURE_META.NONE;
 
-  for (const [a, b] of HAND_CONNECTIONS) {
-    const pa = landmarkToCanvas(latestLandmarks[a]);
-    const pb = landmarkToCanvas(latestLandmarks[b]);
-    ctx.beginPath();
-    ctx.moveTo(pa.x, pa.y);
-    ctx.lineTo(pb.x, pb.y);
-    ctx.stroke();
+  if (showSkeleton) {
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = meta.color;
+    ctx.globalAlpha = 0.72;
+    ctx.lineCap = "round";
+
+    for (const [a, b] of HAND_CONNECTIONS) {
+      const pa = landmarkToCanvas(latestLandmarks[a]);
+      const pb = landmarkToCanvas(latestLandmarks[b]);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < latestLandmarks.length; i++) {
+      const p = landmarkToCanvas(latestLandmarks[i]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, i === 8 ? 9 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = i === 8 ? meta.color : "rgba(255,255,255,0.88)";
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  for (let i = 0; i < latestLandmarks.length; i++) {
-    const p = landmarkToCanvas(latestLandmarks[i]);
+  // Always show glowing active-point reticle + compact live gesture tag near hand
+  if (smoothedTip) {
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(p.x, p.y, i === 8 ? 8 : 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = i === 8 ? "#38f8d4" : "rgba(255,255,255,0.75)";
+    ctx.arc(smoothedTip.x, smoothedTip.y, activeGesture === "PINCH" ? 20 : 12, 0, Math.PI * 2);
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = meta.color;
+    ctx.shadowBlur = 14;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (palmCenter && activeGesture !== "NONE") {
+    ctx.save();
+    const label = `${meta.emoji} ${meta.label}`;
+    ctx.font = `800 13px "Inter", system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    const bx = palmCenter.x - tw / 2 - 10;
+    const by = Math.max(76, palmCenter.y - 68);
+    ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(bx, by, tw + 20, 24, 12);
+    } else {
+      ctx.rect(bx, by, tw + 20, 24);
+    }
     ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, palmCenter.x, by + 12);
+    ctx.restore();
+  }
+}
+
+function drawMagnetTethers() {
+  if (!magnetActive || !smoothedTip) return;
+  ctx.save();
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([7, 7]);
+  ctx.strokeStyle = "rgba(192, 132, 252, 0.78)";
+  for (const f of fruits) {
+    if (f.isBomb) continue;
+    const d = Math.hypot(smoothedTip.x - f.x, smoothedTip.y - f.y);
+    if (d < Math.min(width, height) * 0.65) {
+      ctx.beginPath();
+      ctx.moveTo(smoothedTip.x, smoothedTip.y);
+      ctx.lineTo(f.x, f.y);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function drawShockwaves() {
+  ctx.save();
+  for (const sw of shockwaves) {
+    ctx.globalAlpha = Math.max(0, sw.life);
+    ctx.beginPath();
+    ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ff4d8d";
+    ctx.lineWidth = 10 * sw.life + 2;
+    ctx.shadowColor = "#ff4d8d";
+    ctx.shadowBlur = 24;
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -1278,6 +1609,12 @@ function render(nowMs) {
   }
 
   drawBackground();
+  if (slowMoActive) {
+    ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+    ctx.fillRect(0, 0, width, height);
+  }
+  drawMagnetTethers();
+  drawShockwaves();
   drawHandSkeleton();
   drawHalves();
   drawFruits(nowSec);
@@ -1295,18 +1632,22 @@ function render(nowMs) {
   ctx.restore();
 }
 
-// Main RAF loop
+// Main RAF loop (schedules next frame first so transient errors never freeze the game)
 function loop(nowMs) {
-  const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameTime) / 1000));
-  lastFrameTime = nowMs;
-
-  if (inputMode === "hand") {
-    processHandFrame(nowMs);
-  }
-
-  update(dt);
-  render(nowMs);
   requestAnimationFrame(loop);
+  try {
+    const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameTime) / 1000));
+    lastFrameTime = nowMs;
+
+    if (inputMode === "hand") {
+      processHandFrame(nowMs);
+    }
+
+    update(dt);
+    render(nowMs);
+  } catch (err) {
+    console.error("Game loop error:", err);
+  }
 }
 
 // Events
@@ -1317,8 +1658,12 @@ window.addEventListener("resize", () => {
 
 modeButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
-    modeButtons.forEach((b) => b.classList.remove("active"));
+    modeButtons.forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-checked", "false");
+    });
     btn.classList.add("active");
+    btn.setAttribute("aria-checked", "true");
     mode = btn.dataset.mode;
     bestVal.textContent = String(getBest(mode));
   });

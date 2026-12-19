@@ -9,9 +9,12 @@ A fast, zero-build browser game where your **index finger becomes a glowing blad
 - **Two Game Modes:**
   - **Arcade:** 3 lives, escalating wave speed, bonus golden starfruits (`+30`), and bombs.
   - **Zen:** 60-second sprint with no bombs—pure combo chasing.
-- **Gesture Controls:**
-  - `☝️ Index finger` — Slice fruits and build combos
-  - `🖐️ Hold open palm (~1s)` — Pause game
+- **Gesture Controls (Live 5-Gesture Classifier):**
+  - `☝️ Point (Index finger)` — Slice fruits and build combos
+  - `✊ Fist` — **Slow-Mo** time freeze (`0.36x` speed)
+  - `✌️ Peace sign` — **Shockwave Slash** (slices all fruits in range, safely skips bombs; 4.5s cooldown)
+  - `🤏 Pinch (Thumb + Index)` — **Fruit Magnet** (pulls nearby fruits toward your hand for huge combos)
+  - `🖐️ Open palm (hold ~1s)` — Pause or resume hands-free
 - **Procedural Audio & Visuals:** Zero external image or audio assets—vector fruit graphics, spinning split halves, juice particle bursts, screen shake, combo multipliers, and synthesized Web Audio sound effects.
 - **Privacy & HUD Controls:** Toggle webcam background (`B`), toggle hand skeleton overlay (`H`), mute (`M`), pause (`Space` / `P`).
 - **Persistent High Scores:** Saved separately per mode in `localStorage`.
