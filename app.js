@@ -1,0 +1,1426 @@
+// AirSlice — Static Gesture-Controlled Fruit Slicer
+// Runs 100% client-side with MediaPipe HandLandmarker + HTML5 Canvas + Web Audio API.
+
+const MEDIAPIPE_VERSION = "0.10.14";
+const HAND_MODEL_URL =
+  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+// MediaPipe 21-landmark hand skeleton connections
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
+  [0, 5], [5, 6], [6, 7], [7, 8],       // Index
+  [5, 9], [9, 10], [10, 11], [11, 12],  // Middle
+  [9, 13], [13, 14], [14, 15], [15, 16],// Ring
+  [13, 17], [17, 18], [18, 19], [19, 20], // Pinky
+  [0, 17],
+];
+
+const FRUIT_TYPES = [
+  {
+    id: "watermelon",
+    outer: "#1f9d55",
+    inner: "#ff4769",
+    seed: "#1b1d24",
+    juice: "#ff4769",
+    radius: 40,
+    points: 10,
+  },
+  {
+    id: "orange",
+    outer: "#ff8c1a",
+    inner: "#ffb84d",
+    seed: "#fff5d6",
+    juice: "#ff9f1c",
+    radius: 33,
+    points: 10,
+  },
+  {
+    id: "kiwi",
+    outer: "#7d5a3b",
+    inner: "#8ee04e",
+    seed: "#1e2918",
+    juice: "#8ee04e",
+    radius: 30,
+    points: 10,
+  },
+  {
+    id: "berry",
+    outer: "#e63946",
+    inner: "#ff758f",
+    seed: "#ffe5ec",
+    juice: "#ff4d6d",
+    radius: 28,
+    points: 12,
+  },
+  {
+    id: "dragon",
+    outer: "#e11d74",
+    inner: "#f8fafc",
+    seed: "#111827",
+    juice: "#f43f8e",
+    radius: 36,
+    points: 15,
+  },
+];
+
+const STAR_FRUIT = {
+  id: "star",
+  outer: "#ffd166",
+  inner: "#fff3b0",
+  seed: "#ff9f1c",
+  juice: "#ffd166",
+  radius: 31,
+  points: 30,
+  isBonus: true,
+};
+
+const STORAGE_KEY_ARCADE = "airslice_best_arcade_v1";
+const STORAGE_KEY_ZEN = "airslice_best_zen_v1";
+const ZEN_DURATION = 60;
+const MAX_LIVES = 3;
+const PALM_PAUSE_HOLD_MS = 1050;
+
+// DOM refs
+const video = document.getElementById("webcam");
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+const hud = document.getElementById("hud");
+const scoreVal = document.getElementById("scoreVal");
+const bestVal = document.getElementById("bestVal");
+const comboBadge = document.getElementById("comboBadge");
+const comboText = document.getElementById("comboText");
+const livesDisplay = document.getElementById("livesDisplay");
+const timerDisplay = document.getElementById("timerDisplay");
+const timerVal = document.getElementById("timerVal");
+
+const toggleBgBtn = document.getElementById("toggleBgBtn");
+const toggleSkeletonBtn = document.getElementById("toggleSkeletonBtn");
+const toggleMuteBtn = document.getElementById("toggleMuteBtn");
+const pauseBtn = document.getElementById("pauseBtn");
+const bgIcon = document.getElementById("bgIcon");
+const muteIcon = document.getElementById("muteIcon");
+const pauseIcon = document.getElementById("pauseIcon");
+
+const trackingChip = document.getElementById("trackingChip");
+const trackingText = document.getElementById("trackingText");
+
+const startOverlay = document.getElementById("startOverlay");
+const loadingOverlay = document.getElementById("loadingOverlay");
+const loadingTitle = document.getElementById("loadingTitle");
+const loadingSub = document.getElementById("loadingSub");
+const pauseOverlay = document.getElementById("pauseOverlay");
+const gameOverOverlay = document.getElementById("gameOverOverlay");
+
+const startHandBtn = document.getElementById("startHandBtn");
+const startMouseBtn = document.getElementById("startMouseBtn");
+const statusMsg = document.getElementById("statusMsg");
+const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+const startBestArcade = document.getElementById("startBestArcade");
+const startBestZen = document.getElementById("startBestZen");
+
+const resumeBtn = document.getElementById("resumeBtn");
+const restartPauseBtn = document.getElementById("restartPauseBtn");
+const menuPauseBtn = document.getElementById("menuPauseBtn");
+const playAgainBtn = document.getElementById("playAgainBtn");
+const menuOverBtn = document.getElementById("menuOverBtn");
+
+const newBestTag = document.getElementById("newBestTag");
+const gameOverTitle = document.getElementById("gameOverTitle");
+const gameOverReason = document.getElementById("gameOverReason");
+const finalScore = document.getElementById("finalScore");
+const finalBest = document.getElementById("finalBest");
+const finalSliced = document.getElementById("finalSliced");
+const finalCombo = document.getElementById("finalCombo");
+
+// Game state
+let width = window.innerWidth;
+let height = window.innerHeight;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+let phase = "menu"; // menu | loading | playing | paused | gameover
+let mode = "arcade"; // arcade | zen
+let inputMode = "mouse"; // hand | mouse
+let showWebcamBg = true;
+let showSkeleton = true;
+let muted = false;
+
+let score = 0;
+let lives = MAX_LIVES;
+let timeLeft = ZEN_DURATION;
+let slicedCount = 0;
+let maxCombo = 0;
+let lastTickSecond = ZEN_DURATION;
+
+let comboCount = 0;
+let comboTimer = 0;
+let screenShake = 0;
+let flashAlpha = 0;
+let flashColor = "#ffffff";
+
+let spawnTimer = 0;
+let elapsedPlayTime = 0;
+let lastFrameTime = performance.now();
+
+// Entities
+let fruits = [];
+let halves = [];
+let particles = [];
+let popups = [];
+let bladeTrail = []; // { x, y, life }
+let ambientDots = [];
+
+// Pointer / Hand tracking state
+let handLandmarker = null;
+let mediaStream = null;
+let lastVideoTime = -1;
+let latestLandmarks = null;
+let handVisible = false;
+let smoothedTip = null;
+let prevTip = null;
+let mouseDown = false;
+let mousePos = null;
+let palmHoldStart = null;
+let palmHoldProgress = 0;
+
+// Audio synth
+let audioCtx = null;
+let lastWhooshTime = 0;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) audioCtx = new AudioCtx();
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+}
+
+function playSliceSound(combo = 1, isBonus = false) {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const baseFreq = isBonus ? 660 : 340 + Math.min(combo, 8) * 55;
+
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = isBonus ? "triangle" : "sine";
+  osc.frequency.setValueAtTime(baseFreq, now);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.9, now + 0.11);
+
+  gain.gain.setValueAtTime(0.16, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.17);
+
+  // Subtle crisp noise slice
+  const bufferSize = Math.floor(audioCtx.sampleRate * 0.06);
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+  }
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "highpass";
+  filter.frequency.value = 1800;
+  const nGain = audioCtx.createGain();
+  nGain.gain.setValueAtTime(0.08, now);
+  nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+  noise.connect(filter);
+  filter.connect(nGain);
+  nGain.connect(audioCtx.destination);
+  noise.start(now);
+}
+
+function playWhooshSound() {
+  if (muted || !audioCtx) return;
+  const nowMs = performance.now();
+  if (nowMs - lastWhooshTime < 220) return;
+  lastWhooshTime = nowMs;
+
+  const now = audioCtx.currentTime;
+  const bufferSize = Math.floor(audioCtx.sampleRate * 0.1);
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.sin((i / bufferSize) * Math.PI);
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(900, now);
+  filter.frequency.exponentialRampToValueAtTime(2400, now + 0.09);
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.045, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(audioCtx.destination);
+  src.start(now);
+}
+
+function playMissSound() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(190, now);
+  osc.frequency.exponentialRampToValueAtTime(85, now + 0.22);
+  gain.gain.setValueAtTime(0.09, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.25);
+}
+
+function playBombSound() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(140, now);
+  osc.frequency.exponentialRampToValueAtTime(32, now + 0.55);
+  gain.gain.setValueAtTime(0.28, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.6);
+}
+
+function playTickSound() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(880, now);
+  gain.gain.setValueAtTime(0.08, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.09);
+}
+
+// Storage helpers
+function getBest(m) {
+  const key = m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
+  return Number(localStorage.getItem(key) || 0);
+}
+
+function setBest(m, value) {
+  const key = m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
+  localStorage.setItem(key, String(value));
+}
+
+function refreshBestLabels() {
+  startBestArcade.textContent = String(getBest("arcade"));
+  startBestZen.textContent = String(getBest("zen"));
+  bestVal.textContent = String(getBest(mode));
+}
+
+// Resize & ambient particles
+function resizeCanvas() {
+  width = window.innerWidth;
+  height = window.innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(width * dpr);
+  canvas.height = Math.floor(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function initAmbientDots() {
+  ambientDots = [];
+  const count = Math.min(45, Math.floor((width * height) / 28000));
+  for (let i = 0; i < count; i++) {
+    ambientDots.push({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: 1 + Math.random() * 2.2,
+      vy: 10 + Math.random() * 18,
+      alpha: 0.14 + Math.random() * 0.3,
+      hue: Math.random() > 0.5 ? 168 : 330,
+    });
+  }
+}
+
+// Exact cover-transform mapping between video coords (mirrored) and canvas coords
+function getVideoDrawRect() {
+  const vw = video.videoWidth || 1280;
+  const vh = video.videoHeight || 720;
+  const scale = Math.max(width / vw, height / vh);
+  const drawW = vw * scale;
+  const drawH = vh * scale;
+  const offsetX = (width - drawW) / 2;
+  const offsetY = (height - drawH) / 2;
+  return { drawW, drawH, offsetX, offsetY };
+}
+
+function landmarkToCanvas(lm) {
+  const { drawW, drawH, offsetX, offsetY } = getVideoDrawRect();
+  return {
+    x: offsetX + (1 - lm.x) * drawW, // mirrored X
+    y: offsetY + lm.y * drawH,
+  };
+}
+
+// MediaPipe setup
+async function initHandTracking() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("Webcam API not available in this browser or context (use HTTPS or localhost).");
+  }
+
+  loadingTitle.textContent = "Requesting Camera Access";
+  loadingSub.textContent = "Allow camera permissions to play with hand gestures. Video stays on your device.";
+
+  mediaStream = await navigator.mediaDevices.getUserMedia({
+    video: {
+      facingMode: "user",
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+    },
+    audio: false,
+  });
+
+  video.srcObject = mediaStream;
+  await new Promise((resolve) => {
+    video.onloadedmetadata = () => resolve();
+  });
+  await video.play();
+
+  if (!handLandmarker) {
+    loadingTitle.textContent = "Loading Hand Tracking Model";
+    loadingSub.textContent = "First load downloads MediaPipe (~8 MB) and stays cached in your browser.";
+
+    const visionModule = await import(
+      `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`
+    );
+    const { FilesetResolver, HandLandmarker } = visionModule;
+    const vision = await FilesetResolver.forVisionTasks(
+      `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`
+    );
+
+    try {
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: HAND_MODEL_URL,
+          delegate: "GPU",
+        },
+        runningMode: "VIDEO",
+        numHands: 1,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.5,
+      });
+    } catch {
+      // Graceful CPU fallback for devices where WebGL delegate fails
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: HAND_MODEL_URL,
+          delegate: "CPU",
+        },
+        runningMode: "VIDEO",
+        numHands: 1,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.5,
+      });
+    }
+  }
+}
+
+function stopCamera() {
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
+  video.srcObject = null;
+  latestLandmarks = null;
+  handVisible = false;
+  smoothedTip = null;
+  prevTip = null;
+}
+
+// Detect open palm (all 4 fingers clearly extended)
+function isOpenPalm(landmarks) {
+  const wrist = landmarks[0];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const extended = (tip, pip) => dist(landmarks[tip], wrist) > dist(landmarks[pip], wrist) * 1.18;
+  return (
+    extended(8, 6) &&
+    extended(12, 10) &&
+    extended(16, 14) &&
+    extended(20, 18) &&
+    dist(landmarks[4], landmarks[17]) > dist(landmarks[3], landmarks[17]) * 1.1
+  );
+}
+
+// Update hand detection
+function processHandFrame(nowMs) {
+  if (inputMode !== "hand" || !handLandmarker || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+
+  const results = handLandmarker.detectForVideo(video, nowMs);
+  if (results && results.landmarks && results.landmarks.length > 0) {
+    latestLandmarks = results.landmarks[0];
+    handVisible = true;
+
+    const rawTip = landmarkToCanvas(latestLandmarks[8]);
+    if (!smoothedTip) {
+      smoothedTip = { x: rawTip.x, y: rawTip.y };
+      prevTip = { x: rawTip.x, y: rawTip.y };
+    } else {
+      prevTip = { x: smoothedTip.x, y: smoothedTip.y };
+      // Adaptive smoothing: faster moves stay snappy, slow moves stay steady
+      const jump = Math.hypot(rawTip.x - smoothedTip.x, rawTip.y - smoothedTip.y);
+      const alpha = Math.min(0.85, Math.max(0.42, jump / 55));
+      smoothedTip.x += (rawTip.x - smoothedTip.x) * alpha;
+      smoothedTip.y += (rawTip.y - smoothedTip.y) * alpha;
+    }
+
+    // Add to blade trail during active play
+    if (phase === "playing") {
+      const moveDist = Math.hypot(smoothedTip.x - prevTip.x, smoothedTip.y - prevTip.y);
+      bladeTrail.push({ x: smoothedTip.x, y: smoothedTip.y, life: 1 });
+      if (moveDist > 26) playWhooshSound();
+
+      // Open palm held steadily pauses the game
+      if (isOpenPalm(latestLandmarks) && moveDist < 12) {
+        if (palmHoldStart === null) palmHoldStart = nowMs;
+        palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
+        if (palmHoldProgress >= 1) {
+          palmHoldStart = null;
+          palmHoldProgress = 0;
+          togglePause();
+        }
+      } else {
+        palmHoldStart = null;
+        palmHoldProgress = 0;
+      }
+    } else {
+      palmHoldStart = null;
+      palmHoldProgress = 0;
+    }
+
+    trackingChip.classList.add("detected");
+    trackingChip.classList.remove("mouse");
+    trackingText.textContent = palmHoldProgress > 0.15 ? "Hold palm to pause..." : "Hand locked";
+  } else {
+    latestLandmarks = null;
+    handVisible = false;
+    prevTip = null;
+    smoothedTip = null;
+    palmHoldStart = null;
+    palmHoldProgress = 0;
+    trackingChip.classList.remove("detected", "mouse");
+    trackingText.textContent = "Show your hand to slice";
+  }
+}
+
+// Game lifecycle
+function resetRoundState() {
+  score = 0;
+  lives = MAX_LIVES;
+  timeLeft = ZEN_DURATION;
+  lastTickSecond = ZEN_DURATION;
+  slicedCount = 0;
+  maxCombo = 0;
+  comboCount = 0;
+  comboTimer = 0;
+  spawnTimer = 0.5;
+  elapsedPlayTime = 0;
+  screenShake = 0;
+  flashAlpha = 0;
+  palmHoldStart = null;
+  palmHoldProgress = 0;
+
+  fruits = [];
+  halves = [];
+  particles = [];
+  popups = [];
+  bladeTrail = [];
+
+  scoreVal.textContent = "0";
+  bestVal.textContent = String(getBest(mode));
+  comboBadge.classList.add("hidden");
+  renderLives();
+
+  if (mode === "zen") {
+    livesDisplay.classList.add("hidden");
+    timerDisplay.classList.remove("hidden");
+    timerVal.textContent = String(ZEN_DURATION);
+  } else {
+    livesDisplay.classList.remove("hidden");
+    timerDisplay.classList.add("hidden");
+  }
+}
+
+function renderLives() {
+  livesDisplay.innerHTML = "";
+  for (let i = 0; i < MAX_LIVES; i++) {
+    const span = document.createElement("span");
+    span.className = "life-dot" + (i >= lives ? " lost" : "");
+    span.textContent = "❤️";
+    livesDisplay.appendChild(span);
+  }
+}
+
+function showHudForMode() {
+  hud.classList.remove("hidden");
+  trackingChip.classList.remove("hidden");
+  if (inputMode === "mouse") {
+    trackingChip.classList.add("mouse");
+    trackingChip.classList.remove("detected");
+    trackingText.textContent = "Drag or swipe with mouse / touch";
+    toggleBgBtn.classList.add("hidden");
+    toggleSkeletonBtn.classList.add("hidden");
+  } else {
+    trackingChip.classList.remove("mouse");
+    trackingText.textContent = "Show your hand to slice";
+    toggleBgBtn.classList.remove("hidden");
+    toggleSkeletonBtn.classList.remove("hidden");
+  }
+}
+
+async function startWithHand() {
+  ensureAudio();
+  statusMsg.textContent = "";
+  startOverlay.classList.add("hidden");
+  loadingOverlay.classList.remove("hidden");
+  phase = "loading";
+
+  try {
+    await initHandTracking();
+    inputMode = "hand";
+    loadingOverlay.classList.add("hidden");
+    resetRoundState();
+    showHudForMode();
+    phase = "playing";
+  } catch (err) {
+    console.error(err);
+    stopCamera();
+    loadingOverlay.classList.add("hidden");
+    startOverlay.classList.remove("hidden");
+    phase = "menu";
+    statusMsg.textContent =
+      (err && err.message ? err.message : "Could not start camera.") +
+      " You can still play instantly with Mouse / Touch!";
+  }
+}
+
+function startWithMouse() {
+  ensureAudio();
+  statusMsg.textContent = "";
+  stopCamera();
+  inputMode = "mouse";
+  startOverlay.classList.add("hidden");
+  resetRoundState();
+  showHudForMode();
+  phase = "playing";
+}
+
+function togglePause() {
+  if (phase === "playing") {
+    phase = "paused";
+    pauseOverlay.classList.remove("hidden");
+    pauseIcon.textContent = "▶";
+  } else if (phase === "paused") {
+    phase = "playing";
+    pauseOverlay.classList.add("hidden");
+    pauseIcon.textContent = "⏸";
+    lastFrameTime = performance.now();
+  }
+}
+
+function restartGame() {
+  ensureAudio();
+  pauseOverlay.classList.add("hidden");
+  gameOverOverlay.classList.add("hidden");
+  pauseIcon.textContent = "⏸";
+  resetRoundState();
+  showHudForMode();
+  phase = "playing";
+  lastFrameTime = performance.now();
+}
+
+function returnToMenu() {
+  phase = "menu";
+  hud.classList.add("hidden");
+  trackingChip.classList.add("hidden");
+  pauseOverlay.classList.add("hidden");
+  gameOverOverlay.classList.add("hidden");
+  startOverlay.classList.remove("hidden");
+  pauseIcon.textContent = "⏸";
+  refreshBestLabels();
+}
+
+function endGame(reasonTitle, reasonText) {
+  phase = "gameover";
+  const prevBest = getBest(mode);
+  const isNewBest = score > prevBest;
+  if (isNewBest) {
+    setBest(mode, score);
+  }
+  const currentBest = Math.max(prevBest, score);
+  bestVal.textContent = String(currentBest);
+  refreshBestLabels();
+
+  gameOverTitle.textContent = reasonTitle;
+  gameOverReason.textContent = reasonText;
+  finalScore.textContent = String(score);
+  finalBest.textContent = String(currentBest);
+  finalSliced.textContent = String(slicedCount);
+  finalCombo.textContent = maxCombo > 0 ? `x${maxCombo}` : "—";
+  newBestTag.classList.toggle("hidden", !isNewBest);
+  gameOverOverlay.classList.remove("hidden");
+}
+
+// Spawning
+function spawnWave() {
+  const difficulty = Math.min(1, elapsedPlayTime / 65);
+  const count = Math.random() < 0.25 + difficulty * 0.45 ? 2 : 1;
+  const extraTriple = Math.random() < difficulty * 0.35 ? 1 : 0;
+  const total = count + extraTriple;
+
+  for (let i = 0; i < total; i++) {
+    const roll = Math.random();
+    const bombChance = mode === "arcade" ? 0.14 + difficulty * 0.12 : 0;
+    const starChance = 0.08;
+
+    let type;
+    let isBomb = false;
+    if (roll < bombChance) {
+      isBomb = true;
+      type = { id: "bomb", radius: 34, juice: "#ff4757" };
+    } else if (roll < bombChance + starChance) {
+      type = STAR_FRUIT;
+    } else {
+      type = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
+    }
+
+    const margin = Math.max(70, width * 0.12);
+    const x = margin + Math.random() * Math.max(100, width - margin * 2);
+    const y = height + type.radius + 20 + i * 35;
+
+    // Aim gently toward center so objects stay playable
+    const centerBias = (width / 2 - x) * (0.35 + Math.random() * 0.35);
+    const vx = centerBias + (Math.random() - 0.5) * 90;
+
+    // Launch high enough to peak in upper 25–48% of viewport
+    const gravity = 820;
+    const targetPeakY = height * (0.18 + Math.random() * 0.26);
+    const rise = Math.max(180, height - targetPeakY);
+    const vy = -Math.sqrt(2 * gravity * rise);
+
+    fruits.push({
+      x,
+      y,
+      vx,
+      vy,
+      gravity,
+      rotation: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 4.2,
+      radius: type.radius * (width < 600 ? 0.88 : 1),
+      type,
+      isBomb,
+      sliced: false,
+      enteredView: false,
+    });
+  }
+}
+
+// Geometry: segment vs circle intersection so fast swipes never tunnel through fruit
+function segmentIntersectsCircle(x1, y1, x2, y2, cx, cy, r) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    return Math.hypot(cx - x1, cy - y1) <= r;
+  }
+  const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / lenSq));
+  const nearX = x1 + t * dx;
+  const nearY = y1 + t * dy;
+  return Math.hypot(cx - nearX, cy - nearY) <= r;
+}
+
+function addBurst(x, y, color, count = 18, speed = 340) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const mag = speed * (0.25 + Math.random() * 0.85);
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * mag,
+      vy: Math.sin(angle) * mag - 60,
+      r: 3 + Math.random() * 5,
+      color,
+      life: 1,
+      decay: 1.3 + Math.random() * 0.9,
+    });
+  }
+}
+
+function addPopup(x, y, text, color = "#ffffff", size = 26) {
+  popups.push({
+    x,
+    y,
+    text,
+    color,
+    size,
+    life: 1,
+    vy: -90,
+  });
+}
+
+function sliceFruit(fruit, sliceAngle) {
+  fruit.sliced = true;
+
+  if (fruit.isBomb) {
+    screenShake = 22;
+    flashAlpha = 0.65;
+    flashColor = "#ff4757";
+    addBurst(fruit.x, fruit.y, "#ff4757", 36, 520);
+    addBurst(fruit.x, fruit.y, "#ffd166", 22, 420);
+    playBombSound();
+    endGame("BOOM!", "You sliced a bomb. Watch out for the glowing fuse!");
+    return;
+  }
+
+  slicedCount += 1;
+  comboCount += 1;
+  comboTimer = 0.85;
+  if (comboCount > maxCombo) maxCombo = comboCount;
+
+  const multiplier = comboCount >= 3 ? Math.min(4, Math.floor(comboCount / 2) + 1) : 1;
+  const gained = fruit.type.points * multiplier;
+  score += gained;
+  scoreVal.textContent = String(score);
+
+  if (score > getBest(mode)) {
+    bestVal.textContent = String(score);
+  }
+
+  if (comboCount >= 2) {
+    comboText.textContent = `x${multiplier} • ${comboCount} COMBO`;
+    comboBadge.classList.remove("hidden");
+  }
+
+  playSliceSound(comboCount, Boolean(fruit.type.isBonus));
+  addBurst(fruit.x, fruit.y, fruit.type.juice, fruit.type.isBonus ? 28 : 18);
+
+  const label = fruit.type.isBonus ? `★ +${gained}` : `+${gained}`;
+  addPopup(
+    fruit.x,
+    fruit.y - 10,
+    label,
+    fruit.type.isBonus ? "#ffd166" : "#ffffff",
+    fruit.type.isBonus ? 32 : 24
+  );
+  if (comboCount >= 3) {
+    addPopup(fruit.x, fruit.y - 42, `COMBO x${multiplier}!`, "#38f8d4", 22);
+  }
+
+  // Flash + subtle shake
+  screenShake = Math.max(screenShake, fruit.type.isBonus ? 8 : 4);
+  flashAlpha = Math.max(flashAlpha, fruit.type.isBonus ? 0.22 : 0.08);
+  flashColor = fruit.type.juice;
+
+  // Spawn two spinning halves
+  const perpX = -Math.sin(sliceAngle);
+  const perpY = Math.cos(sliceAngle);
+  for (const side of [-1, 1]) {
+    halves.push({
+      x: fruit.x + perpX * side * 8,
+      y: fruit.y + perpY * side * 8,
+      vx: fruit.vx + perpX * side * (135 + Math.random() * 60),
+      vy: fruit.vy - 60 + Math.random() * 40,
+      gravity: fruit.gravity * 1.05,
+      rotation: fruit.rotation,
+      spinAngle: 0,
+      vRot: (side * 3.5) + (Math.random() - 0.5) * 2,
+      sliceAngle,
+      side,
+      radius: fruit.radius,
+      type: fruit.type,
+      life: 1,
+    });
+  }
+}
+
+function checkSlices(x1, y1, x2, y2) {
+  const segLen = Math.hypot(x2 - x1, y2 - y1);
+  if (segLen < 6) return;
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+
+  for (const fruit of fruits) {
+    if (fruit.sliced) continue;
+    const hitRadius = fruit.radius * (fruit.isBomb ? 0.88 : 1.15); // slightly forgiving on fruits, fair on bombs
+    if (segmentIntersectsCircle(x1, y1, x2, y2, fruit.x, fruit.y, hitRadius)) {
+      sliceFruit(fruit, angle);
+      if (phase !== "playing") return;
+    }
+  }
+}
+
+// Simulation step
+function update(dt) {
+  // Update ambient floating dots
+  for (const d of ambientDots) {
+    d.y -= d.vy * dt;
+    if (d.y < -10) {
+      d.y = height + 10;
+      d.x = Math.random() * width;
+    }
+  }
+
+  // Decay visual juice
+  screenShake = Math.max(0, screenShake - dt * 42);
+  flashAlpha = Math.max(0, flashAlpha - dt * 1.9);
+
+  // Decay blade trail
+  for (const pt of bladeTrail) {
+    pt.life -= dt * 5.6;
+  }
+  bladeTrail = bladeTrail.filter((pt) => pt.life > 0);
+
+  if (phase !== "playing") return;
+
+  elapsedPlayTime += dt;
+
+  // Zen countdown
+  if (mode === "zen") {
+    timeLeft = Math.max(0, timeLeft - dt);
+    const sec = Math.ceil(timeLeft);
+    timerVal.textContent = String(sec);
+    if (sec <= 5 && sec > 0 && sec !== lastTickSecond) {
+      playTickSound();
+      lastTickSecond = sec;
+    }
+    if (timeLeft <= 0) {
+      endGame("Time's Up!", "Great Zen run! Can you beat your best?");
+      return;
+    }
+  }
+
+  // Combo decay
+  if (comboTimer > 0) {
+    comboTimer -= dt;
+    if (comboTimer <= 0) {
+      comboCount = 0;
+      comboBadge.classList.add("hidden");
+    }
+  }
+
+  // Wave spawning
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    spawnWave();
+    const difficulty = Math.min(1, elapsedPlayTime / 65);
+    spawnTimer = Math.max(0.75, 1.55 - difficulty * 0.65) + Math.random() * 0.35;
+  }
+
+  // Check blade slice segment
+  if (inputMode === "hand" && handVisible && prevTip && smoothedTip) {
+    checkSlices(prevTip.x, prevTip.y, smoothedTip.x, smoothedTip.y);
+    prevTip = { x: smoothedTip.x, y: smoothedTip.y };
+  }
+
+  // Move fruits
+  for (const f of fruits) {
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    f.vy += f.gravity * dt;
+    f.rotation += f.vRot * dt;
+    if (f.y < height - f.radius) f.enteredView = true;
+
+    if (!f.sliced && f.enteredView && f.y > height + f.radius + 30 && f.vy > 0) {
+      f.sliced = true;
+      if (mode === "arcade" && !f.isBomb) {
+        lives -= 1;
+        renderLives();
+        playMissSound();
+        addPopup(Math.max(50, Math.min(width - 50, f.x)), height - 48, "MISS!", "#ff4757", 24);
+        screenShake = Math.max(screenShake, 8);
+        if (lives <= 0) {
+          endGame("Out of Lives", "Three missed fruits ended the run.");
+          return;
+        }
+      }
+    }
+  }
+  fruits = fruits.filter((f) => !f.sliced);
+
+  // Move halves
+  for (const h of halves) {
+    h.x += h.vx * dt;
+    h.y += h.vy * dt;
+    h.vy += h.gravity * dt;
+    h.spinAngle += h.vRot * dt;
+    h.life -= dt * 0.75;
+  }
+  halves = halves.filter((h) => h.life > 0 && h.y < height + 160);
+
+  // Particles
+  for (const p of particles) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 680 * dt;
+    p.life -= p.decay * dt;
+  }
+  particles = particles.filter((p) => p.life > 0);
+
+  // Popups
+  for (const pop of popups) {
+    pop.y += pop.vy * dt;
+    pop.vy *= 0.94;
+    pop.life -= dt * 1.1;
+  }
+  popups = popups.filter((pop) => pop.life > 0);
+}
+
+// Drawing helpers
+function drawBackground() {
+  if (inputMode === "hand" && showWebcamBg && video.readyState >= 2) {
+    const { drawW, drawH, offsetX, offsetY } = getVideoDrawRect();
+    ctx.save();
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, width - (offsetX + drawW), offsetY, drawW, drawH);
+    ctx.restore();
+
+    // Subtle dark scrim so neon fruits and blade pop cleanly
+    ctx.fillStyle = "rgba(6, 10, 22, 0.42)";
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const grad = ctx.createRadialGradient(
+      width * 0.25,
+      height * 0.2,
+      40,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.85
+    );
+    grad.addColorStop(0, "#17254a");
+    grad.addColorStop(0.55, "#0a0f1f");
+    grad.addColorStop(1, "#05070e");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    for (const d of ambientDots) {
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${d.hue}, 90%, 70%, ${d.alpha})`;
+      ctx.fill();
+    }
+  }
+}
+
+function drawHandSkeleton() {
+  if (inputMode !== "hand" || !showSkeleton || !latestLandmarks) return;
+
+  ctx.save();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(56, 248, 212, 0.55)";
+  ctx.lineCap = "round";
+
+  for (const [a, b] of HAND_CONNECTIONS) {
+    const pa = landmarkToCanvas(latestLandmarks[a]);
+    const pb = landmarkToCanvas(latestLandmarks[b]);
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < latestLandmarks.length; i++) {
+    const p = landmarkToCanvas(latestLandmarks[i]);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, i === 8 ? 8 : 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = i === 8 ? "#38f8d4" : "rgba(255,255,255,0.75)";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFruitBody(type, r) {
+  if (type.isBonus) {
+    // Glowing 5-point starfruit bonus
+    ctx.save();
+    ctx.shadowColor = "#ffd166";
+    ctx.shadowBlur = 22;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = (i * Math.PI) / 5 - Math.PI / 2;
+      const rad = i % 2 === 0 ? r * 1.15 : r * 0.54;
+      const px = Math.cos(ang) * rad;
+      const py = Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = type.outer;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#fff8dc";
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Outer rind with glossy highlight
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = type.outer;
+  ctx.fill();
+
+  // Inner pulp
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = type.inner;
+  ctx.fill();
+
+  // Seeds
+  ctx.fillStyle = type.seed;
+  const seedCount = 6;
+  for (let i = 0; i < seedCount; i++) {
+    const a = (i / seedCount) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      Math.cos(a) * r * 0.42,
+      Math.sin(a) * r * 0.42,
+      r * 0.09,
+      r * 0.05,
+      a,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // Gloss shine
+  ctx.beginPath();
+  ctx.arc(-r * 0.28, -r * 0.3, r * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+  ctx.fill();
+}
+
+function drawBomb(r, nowSec) {
+  ctx.save();
+  const pulse = 1 + Math.sin(nowSec * 12) * 0.05;
+  ctx.scale(pulse, pulse);
+
+  ctx.shadowColor = "rgba(255, 71, 87, 0.7)";
+  ctx.shadowBlur = 18;
+
+  // Body
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 4, 0, 0, r);
+  grad.addColorStop(0, "#4b5563");
+  grad.addColorStop(0.65, "#111827");
+  grad.addColorStop(1, "#030712");
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "#ff4757";
+  ctx.stroke();
+
+  // Warning X
+  ctx.strokeStyle = "rgba(255, 71, 87, 0.9)";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  const d = r * 0.34;
+  ctx.beginPath();
+  ctx.moveTo(-d, -d);
+  ctx.lineTo(d, d);
+  ctx.moveTo(d, -d);
+  ctx.lineTo(-d, d);
+  ctx.stroke();
+
+  // Fuse & spark
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "#9ca3af";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(r * 0.3, -r * 1.32, r * 0.48, -r * 1.15);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(r * 0.48, -r * 1.15, 5 + Math.sin(nowSec * 25) * 2, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffd166";
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawFruits(nowSec) {
+  for (const f of fruits) {
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(f.rotation);
+    if (f.isBomb) {
+      drawBomb(f.radius, nowSec);
+    } else {
+      drawFruitBody(f.type, f.radius);
+    }
+    ctx.restore();
+  }
+}
+
+function drawHalves() {
+  for (const h of halves) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, h.life);
+    ctx.translate(h.x, h.y);
+    ctx.rotate(h.sliceAngle + h.spinAngle);
+    ctx.beginPath();
+    if (h.side < 0) {
+      ctx.rect(-h.radius * 1.4, -h.radius * 1.4, h.radius * 2.8, h.radius * 1.4);
+    } else {
+      ctx.rect(-h.radius * 1.4, 0, h.radius * 2.8, h.radius * 1.4);
+    }
+    ctx.clip();
+    ctx.rotate(h.rotation - h.sliceAngle);
+    drawFruitBody(h.type, h.radius);
+    ctx.restore();
+  }
+}
+
+function drawBladeTrail() {
+  if (bladeTrail.length < 2) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (let i = 1; i < bladeTrail.length; i++) {
+    const p0 = bladeTrail[i - 1];
+    const p1 = bladeTrail[i];
+    const life = Math.max(0, p1.life);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = `rgba(56, 248, 212, ${life * 0.85})`;
+    ctx.lineWidth = life * 16;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${life})`;
+    ctx.lineWidth = life * 6;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPalmPauseRing() {
+  if (palmHoldProgress <= 0.05 || !smoothedTip) return;
+  ctx.save();
+  ctx.translate(smoothedTip.x, smoothedTip.y);
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * palmHoldProgress);
+  ctx.strokeStyle = "#ffd166";
+  ctx.lineWidth = 5;
+  ctx.lineCap = "round";
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * Math.max(0.3, p.life), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPopups() {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const pop of popups) {
+    ctx.globalAlpha = Math.max(0, pop.life);
+    ctx.font = `900 ${pop.size}px "Inter", system-ui, sans-serif`;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.strokeText(pop.text, pop.x, pop.y);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, pop.x, pop.y);
+  }
+  ctx.restore();
+}
+
+function render(nowMs) {
+  const nowSec = nowMs / 1000;
+  ctx.save();
+
+  if (screenShake > 0.2) {
+    const sx = (Math.random() - 0.5) * screenShake;
+    const sy = (Math.random() - 0.5) * screenShake;
+    ctx.translate(sx, sy);
+  }
+
+  drawBackground();
+  drawHandSkeleton();
+  drawHalves();
+  drawFruits(nowSec);
+  drawParticles();
+  drawBladeTrail();
+  drawPalmPauseRing();
+  drawPopups();
+
+  if (flashAlpha > 0.01) {
+    ctx.fillStyle = flashColor;
+    ctx.globalAlpha = flashAlpha;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  ctx.restore();
+}
+
+// Main RAF loop
+function loop(nowMs) {
+  const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameTime) / 1000));
+  lastFrameTime = nowMs;
+
+  if (inputMode === "hand") {
+    processHandFrame(nowMs);
+  }
+
+  update(dt);
+  render(nowMs);
+  requestAnimationFrame(loop);
+}
+
+// Events
+window.addEventListener("resize", () => {
+  resizeCanvas();
+  initAmbientDots();
+});
+
+modeButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    modeButtons.forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    mode = btn.dataset.mode;
+    bestVal.textContent = String(getBest(mode));
+  });
+});
+
+startHandBtn.addEventListener("click", startWithHand);
+startMouseBtn.addEventListener("click", startWithMouse);
+pauseBtn.addEventListener("click", togglePause);
+resumeBtn.addEventListener("click", togglePause);
+restartPauseBtn.addEventListener("click", restartGame);
+menuPauseBtn.addEventListener("click", returnToMenu);
+playAgainBtn.addEventListener("click", restartGame);
+menuOverBtn.addEventListener("click", returnToMenu);
+
+toggleBgBtn.addEventListener("click", () => {
+  showWebcamBg = !showWebcamBg;
+  toggleBgBtn.classList.toggle("active", showWebcamBg);
+  bgIcon.textContent = showWebcamBg ? "📷" : "🌌";
+});
+
+toggleSkeletonBtn.addEventListener("click", () => {
+  showSkeleton = !showSkeleton;
+  toggleSkeletonBtn.classList.toggle("active", showSkeleton);
+});
+
+toggleMuteBtn.addEventListener("click", () => {
+  muted = !muted;
+  muteIcon.textContent = muted ? "🔇" : "🔊";
+  toggleMuteBtn.classList.toggle("active", muted);
+});
+
+window.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if ((key === " " || key === "p") && (phase === "playing" || phase === "paused")) {
+    e.preventDefault();
+    togglePause();
+  } else if (key === "m") {
+    toggleMuteBtn.click();
+  } else if (key === "b" && inputMode === "hand") {
+    toggleBgBtn.click();
+  } else if (key === "h" && inputMode === "hand") {
+    toggleSkeletonBtn.click();
+  }
+});
+
+// Mouse / touch fallback input
+function handlePointerDown(clientX, clientY) {
+  if (phase !== "playing" || inputMode !== "mouse") return;
+  ensureAudio();
+  mouseDown = true;
+  mousePos = { x: clientX, y: clientY };
+  bladeTrail.push({ x: clientX, y: clientY, life: 1 });
+}
+
+function handlePointerMove(clientX, clientY) {
+  if (phase !== "playing" || inputMode !== "mouse") return;
+  if (!mouseDown && !mousePos) {
+    mousePos = { x: clientX, y: clientY };
+    return;
+  }
+  if (!mouseDown) {
+    mousePos = { x: clientX, y: clientY };
+    return;
+  }
+  const prev = mousePos;
+  mousePos = { x: clientX, y: clientY };
+  bladeTrail.push({ x: clientX, y: clientY, life: 1 });
+  const dist = Math.hypot(clientX - prev.x, clientY - prev.y);
+  if (dist > 28) playWhooshSound();
+  checkSlices(prev.x, prev.y, clientX, clientY);
+}
+
+function handlePointerUp() {
+  mouseDown = false;
+  mousePos = null;
+}
+
+canvas.addEventListener("mousedown", (e) => handlePointerDown(e.clientX, e.clientY));
+window.addEventListener("mousemove", (e) => handlePointerMove(e.clientX, e.clientY));
+window.addEventListener("mouseup", handlePointerUp);
+
+canvas.addEventListener(
+  "touchstart",
+  (e) => {
+    const t = e.touches[0];
+    if (t) handlePointerDown(t.clientX, t.clientY);
+  },
+  { passive: true }
+);
+canvas.addEventListener(
+  "touchmove",
+  (e) => {
+    const t = e.touches[0];
+    if (t) handlePointerMove(t.clientX, t.clientY);
+  },
+  { passive: true }
+);
+canvas.addEventListener("touchend", handlePointerUp, { passive: true });
+
+// Boot
+resizeCanvas();
+initAmbientDots();
+refreshBestLabels();
+toggleBgBtn.classList.add("active");
+requestAnimationFrame(loop);

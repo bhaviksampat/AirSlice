@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AirSlice — Gesture Fruit Slicer</title>
+  <meta name="description" content="A real-time browser fruit slicing game controlled by your hand gestures using MediaPipe HandLandmarker and HTML5 Canvas." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍉</text></svg>" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Hidden video element processed by MediaPipe and painted onto the canvas -->
+    <video id="webcam" autoplay playsinline muted></video>
+
+    <!-- Full-viewport game + mirrored webcam canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Top HUD (visible during gameplay / pause) -->
+    <header id="hud" class="hidden">
+      <div class="hud-left">
+        <div class="stat-pill score-pill">
+          <span class="label">SCORE</span>
+          <span id="scoreVal" class="value">0</span>
+        </div>
+        <div class="stat-pill best-pill">
+          <span class="label">BEST</span>
+          <span id="bestVal" class="value">0</span>
+        </div>
+        <div id="comboBadge" class="combo-badge hidden">
+          <span id="comboText">x2</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="livesDisplay" class="lives" aria-label="Lives remaining"></div>
+        <div id="timerDisplay" class="stat-pill timer-pill hidden">
+          <span class="label">TIME</span>
+          <span id="timerVal" class="value">60</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="toggleBgBtn" class="icon-btn" title="Toggle webcam background (B)" aria-label="Toggle webcam background">
+          <span id="bgIcon">📷</span>
+        </button>
+        <button id="toggleSkeletonBtn" class="icon-btn active" title="Toggle hand skeleton (H)" aria-label="Toggle hand skeleton">
+          <span>✋</span>
+        </button>
+        <button id="toggleMuteBtn" class="icon-btn" title="Toggle sound (M)" aria-label="Toggle sound">
+          <span id="muteIcon">🔊</span>
+        </button>
+        <button id="pauseBtn" class="icon-btn" title="Pause (Space / P)" aria-label="Pause game">
+          <span id="pauseIcon">⏸</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Tiny floating status chip -->
+    <div id="trackingChip" class="tracking-chip hidden">
+      <span class="dot"></span>
+      <span id="trackingText">Hand ready</span>
+    </div>
+
+    <!-- Start Overlay -->
+    <section id="startOverlay" class="overlay">
+      <div class="card hero-card">
+        <div class="badge-row">
+          <span class="chip accent">MediaPipe Hand Tracking</span>
+          <span class="chip">100% Client-Side</span>
+        </div>
+        <h1 class="title">Air<span>Slice</span></h1>
+        <p class="subtitle">
+          Turn your index finger into a glowing blade. Slice flying fruit, chain combos, and dodge bombs right in your browser—no video ever leaves your device.
+        </p>
+
+        <div class="mode-switch" role="radiogroup" aria-label="Game mode">
+          <button class="mode-btn active" data-mode="arcade">
+            <strong>Arcade</strong>
+            <span>3 lives • Bombs active</span>
+          </button>
+          <button class="mode-btn" data-mode="zen">
+            <strong>Zen</strong>
+            <span>60s sprint • No bombs</span>
+          </button>
+        </div>
+
+        <div class="cta-group">
+          <button id="startHandBtn" class="btn btn-primary">
+            <span>🎥 Play with Hand Tracking</span>
+          </button>
+          <button id="startMouseBtn" class="btn btn-secondary">
+            <span>🖱️ Play with Mouse / Touch</span>
+          </button>
+        </div>
+
+        <p id="statusMsg" class="status-msg"></p>
+
+        <div class="tips">
+          <span>☝️ <b>Index finger</b> slices</span>
+          <span>🖐️ <b>Hold open palm</b> pauses</span>
+          <span>⭐ <b>Golden star</b> = +30 bonus</span>
+        </div>
+
+        <div class="best-footer">
+          <span>Arcade Best: <strong id="startBestArcade">0</strong></span>
+          <span>Zen Best: <strong id="startBestZen">0</strong></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Loading Overlay -->
+    <section id="loadingOverlay" class="overlay hidden">
+      <div class="card compact-card">
+        <div class="spinner"></div>
+        <h2 id="loadingTitle">Starting Camera &amp; AI Model</h2>
+        <p id="loadingSub" class="subtitle">First load downloads MediaPipe (~8 MB) and stays cached in your browser.</p>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pauseOverlay" class="overlay hidden">
+      <div class="card compact-card">
+        <h2 class="overlay-title">Paused</h2>
+        <p class="subtitle">Ready to jump back in?</p>
+        <div class="cta-group">
+          <button id="resumeBtn" class="btn btn-primary">Resume</button>
+          <button id="restartPauseBtn" class="btn btn-secondary">Restart</button>
+          <button id="menuPauseBtn" class="btn btn-ghost">Main Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="gameOverOverlay" class="overlay hidden">
+      <div class="card compact-card">
+        <div id="newBestTag" class="new-best hidden">🏆 NEW HIGH SCORE</div>
+        <h2 id="gameOverTitle" class="overlay-title">Game Over</h2>
+        <p id="gameOverReason" class="subtitle">Nice slicing!</p>
+
+        <div class="stats-grid">
+          <div class="mini-stat">
+            <span class="label">Score</span>
+            <strong id="finalScore">0</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="label">Best</span>
+            <strong id="finalBest">0</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="label">Sliced</span>
+            <strong id="finalSliced">0</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="label">Max Combo</span>
+            <strong id="finalCombo">0</strong>
+          </div>
+        </div>
+
+        <div class="cta-group">
+          <button id="playAgainBtn" class="btn btn-primary">Play Again</button>
+          <button id="menuOverBtn" class="btn btn-ghost">Main Menu</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
