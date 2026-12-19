@@ -414,15 +414,48 @@ body {
   box-shadow: 0 0 18px rgba(244, 114, 182, 0.28);
 }
 
-.kids-note {
+.kids-panel {
   margin-bottom: 20px;
-  padding: 11px 14px;
+}
+
+.kids-note {
+  margin-bottom: 10px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: linear-gradient(135deg, rgba(244, 114, 182, 0.14), rgba(56, 248, 212, 0.12));
   border: 1px solid rgba(244, 114, 182, 0.35);
   color: #fce7f3;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+}
+
+.kids-sub-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.kids-sub-btn {
+  padding: 9px 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.kids-sub-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.kids-sub-btn.active {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.18);
+  color: #fff8dc;
 }
 
 .free-play-badge {

@@ -16,60 +16,59 @@ const HAND_CONNECTIONS = [
 ];
 
 const FRUIT_TYPES = [
-  {
-    id: "watermelon",
-    outer: "#1f9d55",
-    inner: "#ff4769",
-    seed: "#1b1d24",
-    juice: "#ff4769",
-    radius: 40,
-    points: 10,
-  },
-  {
-    id: "orange",
-    outer: "#ff8c1a",
-    inner: "#ffb84d",
-    seed: "#fff5d6",
-    juice: "#ff9f1c",
-    radius: 33,
-    points: 10,
-  },
-  {
-    id: "kiwi",
-    outer: "#7d5a3b",
-    inner: "#8ee04e",
-    seed: "#1e2918",
-    juice: "#8ee04e",
-    radius: 30,
-    points: 10,
-  },
-  {
-    id: "berry",
-    outer: "#e63946",
-    inner: "#ff758f",
-    seed: "#ffe5ec",
-    juice: "#ff4d6d",
-    radius: 28,
-    points: 12,
-  },
-  {
-    id: "dragon",
-    outer: "#e11d74",
-    inner: "#f8fafc",
-    seed: "#111827",
-    juice: "#f43f8e",
-    radius: 36,
-    points: 15,
-  },
+  { id: "apple", name: "Apple", emoji: "🍎", juice: "#ef4444", ring: "#ef4444", radius: 34, points: 10 },
+  { id: "banana", name: "Banana", emoji: "🍌", juice: "#facc15", ring: "#facc15", radius: 36, points: 10 },
+  { id: "watermelon", name: "Watermelon", emoji: "🍉", juice: "#ff4769", ring: "#22c55e", radius: 40, points: 10 },
+  { id: "orange", name: "Orange", emoji: "🍊", juice: "#ff9f1c", ring: "#ff8c1a", radius: 34, points: 10 },
+  { id: "strawberry", name: "Strawberry", emoji: "🍓", juice: "#f43f5e", ring: "#f43f5e", radius: 32, points: 12 },
+  { id: "grapes", name: "Grapes", emoji: "🍇", juice: "#a855f7", ring: "#a855f7", radius: 34, points: 12 },
+  { id: "pineapple", name: "Pineapple", emoji: "🍍", juice: "#fbbf24", ring: "#eab308", radius: 38, points: 14 },
+  { id: "mango", name: "Mango", emoji: "🥭", juice: "#fb923c", ring: "#f97316", radius: 35, points: 14 },
+  { id: "kiwi", name: "Kiwi", emoji: "🥝", juice: "#8ee04e", ring: "#65a30d", radius: 32, points: 10 },
+  { id: "peach", name: "Peach", emoji: "🍑", juice: "#fda4af", ring: "#fb7185", radius: 33, points: 12 },
+  { id: "cherry", name: "Cherry", emoji: "🍒", juice: "#e11d48", ring: "#e11d48", radius: 32, points: 12 },
+  { id: "pear", name: "Pear", emoji: "🍐", juice: "#a3e635", ring: "#84cc16", radius: 33, points: 10 },
+];
+
+const ALPHABET_ITEMS = [
+  { letter: "A", word: "Apple", emoji: "🍎", color: "#ef4444" },
+  { letter: "B", word: "Ball", emoji: "⚽", color: "#38bdf8" },
+  { letter: "C", word: "Cat", emoji: "🐱", color: "#fb923c" },
+  { letter: "D", word: "Dog", emoji: "🐶", color: "#d97706" },
+  { letter: "E", word: "Elephant", emoji: "🐘", color: "#94a3b8" },
+  { letter: "F", word: "Fish", emoji: "🐟", color: "#06b6d4" },
+  { letter: "G", word: "Grapes", emoji: "🍇", color: "#a855f7" },
+  { letter: "H", word: "House", emoji: "🏠", color: "#f97316" },
+  { letter: "I", word: "Ice Cream", emoji: "🍦", color: "#f472b6" },
+  { letter: "J", word: "Juice", emoji: "🧃", color: "#facc15" },
+  { letter: "K", word: "Kite", emoji: "🪁", color: "#ef4444" },
+  { letter: "L", word: "Lion", emoji: "🦁", color: "#f59e0b" },
+  { letter: "M", word: "Monkey", emoji: "🐒", color: "#b45309" },
+  { letter: "N", word: "Nest", emoji: "🪺", color: "#22c55e" },
+  { letter: "O", word: "Orange", emoji: "🍊", color: "#ff8c1a" },
+  { letter: "P", word: "Panda", emoji: "🐼", color: "#e2e8f0" },
+  { letter: "Q", word: "Queen", emoji: "👑", color: "#ffd166" },
+  { letter: "R", word: "Rainbow", emoji: "🌈", color: "#ec4899" },
+  { letter: "S", word: "Sun", emoji: "☀️", color: "#facc15" },
+  { letter: "T", word: "Tiger", emoji: "🐯", color: "#f97316" },
+  { letter: "U", word: "Umbrella", emoji: "☂️", color: "#8b5cf6" },
+  { letter: "V", word: "Violin", emoji: "🎻", color: "#d97706" },
+  { letter: "W", word: "Watermelon", emoji: "🍉", color: "#22c55e" },
+  { letter: "X", word: "Xmas Tree", emoji: "🎄", color: "#10b981" },
+  { letter: "Y", word: "Yo-Yo", emoji: "🪀", color: "#14b8a6" },
+  { letter: "Z", word: "Zebra", emoji: "🦓", color: "#cbd5e1" },
 ];
 
 const STAR_FRUIT = {
   id: "star",
+  name: "Star",
+  emoji: "⭐",
   outer: "#ffd166",
   inner: "#fff3b0",
   seed: "#ff9f1c",
   juice: "#ffd166",
-  radius: 31,
+  ring: "#ffd166",
+  radius: 32,
   points: 30,
   isBonus: true,
 };
@@ -197,7 +196,8 @@ const statusMsg = document.getElementById("statusMsg");
 const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
 const diffSwitch = document.getElementById("diffSwitch");
 const diffButtons = Array.from(document.querySelectorAll(".diff-btn"));
-const kidsNote = document.getElementById("kidsNote");
+const kidsPanel = document.getElementById("kidsPanel");
+const kidsSubButtons = Array.from(document.querySelectorAll(".kids-sub-btn"));
 const startBestArcade = document.getElementById("startBestArcade");
 const startBestZen = document.getElementById("startBestZen");
 const startBestKids = document.getElementById("startBestKids");
@@ -222,7 +222,9 @@ let height = window.innerHeight;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 let phase = "menu"; // menu | loading | playing | paused | gameover
-let mode = "arcade"; // arcade | zen
+let mode = "arcade"; // arcade | zen | kids
+let kidsSubMode = "mix"; // mix | fruits | abc
+let nextLetterIdx = 0;
 let difficultyLevel = "medium"; // easy | medium | hard
 let inputMode = "mouse"; // hand | mouse
 let showWebcamBg = true;
@@ -441,6 +443,21 @@ function playShockwaveSound() {
   osc.stop(now + 0.44);
 }
 
+// Gentle Web Speech readout for Kids Mode A–Z tiles (e.g. "A for Apple!")
+function speakKidsPhrase(text) {
+  if (muted || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 0.98;
+    utter.pitch = 1.12;
+    utter.volume = 0.9;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore speech synthesis errors on unsupported browsers
+  }
+}
+
 // Storage helpers (scoped per mode + difficulty)
 function getActiveConfig() {
   return mode === "kids" ? KIDS_CONFIG : getDiffConfig();
@@ -480,7 +497,7 @@ function updateDifficultyBadge() {
 function updateModeVisibility() {
   const isKids = mode === "kids";
   diffSwitch.classList.toggle("hidden", isKids);
-  kidsNote.classList.toggle("hidden", !isKids);
+  kidsPanel.classList.toggle("hidden", !isKids);
 }
 
 function refreshBestLabels() {
@@ -944,6 +961,7 @@ function resetRoundState() {
   bladeTrail = [];
   for (const h of trackedHands) h.trail = [];
   shockwaves = [];
+  nextLetterIdx = 0;
   palmPauseAnchor = null;
   slowMoActive = false;
   magnetActive = false;
@@ -1115,9 +1133,27 @@ function spawnWave() {
 
     let type;
     let isBomb = false;
+    const spawnLetter =
+      mode === "kids" &&
+      (kidsSubMode === "abc" || (kidsSubMode === "mix" && Math.random() < 0.52));
+
     if (roll < bombChance) {
       isBomb = true;
       type = { id: "bomb", radius: 34, juice: "#ff4757" };
+    } else if (spawnLetter) {
+      const item = ALPHABET_ITEMS[nextLetterIdx % ALPHABET_ITEMS.length];
+      nextLetterIdx = (nextLetterIdx + 1) % ALPHABET_ITEMS.length;
+      type = {
+        id: `alpha_${item.letter}`,
+        isAlpha: true,
+        letter: item.letter,
+        word: item.word,
+        emoji: item.emoji,
+        ring: item.color,
+        juice: item.color,
+        radius: 38,
+        points: 15,
+      };
     } else if (roll < bombChance + starChance) {
       type = STAR_FRUIT;
     } else {
@@ -1249,14 +1285,24 @@ function sliceFruit(fruit, sliceAngle) {
         360
       );
     }
-    const cheer = KIDS_CHEERS[Math.floor(Math.random() * KIDS_CHEERS.length)];
-    addPopup(
-      fruit.x,
-      fruit.y - 12,
-      fruit.type.isBonus ? `★ ${cheer} +${gained}` : `${cheer} +${gained}`,
-      CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
-      fruit.type.isBonus ? 34 : 28
-    );
+    if (fruit.type.isAlpha) {
+      const msg = `${fruit.type.letter} for ${fruit.type.word}! ${fruit.type.emoji}`;
+      addPopup(fruit.x, fruit.y - 16, msg, fruit.type.ring, 32);
+      speakKidsPhrase(`${fruit.type.letter} for ${fruit.type.word}!`);
+    } else {
+      const cheer = KIDS_CHEERS[Math.floor(Math.random() * KIDS_CHEERS.length)];
+      const nameTag = fruit.type.name ? `${fruit.type.name}! ` : "";
+      addPopup(
+        fruit.x,
+        fruit.y - 12,
+        fruit.type.isBonus ? `★ ${cheer} +${gained}` : `${nameTag}${cheer} +${gained}`,
+        CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+        fruit.type.isBonus ? 34 : 26
+      );
+      if (fruit.type.name && kidsSubMode === "fruits") {
+        speakKidsPhrase(fruit.type.name);
+      }
+    }
   } else {
     addBurst(fruit.x, fruit.y, fruit.type.juice, fruit.type.isBonus ? 28 : 18);
     const label = fruit.type.isBonus ? `★ +${gained}` : `+${gained}`;
@@ -1669,41 +1715,53 @@ function drawFruitBody(type, r) {
     return;
   }
 
-  // Outer rind with glossy highlight
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.fillStyle = type.outer;
-  ctx.fill();
-
-  // Inner pulp
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-  ctx.fillStyle = type.inner;
-  ctx.fill();
-
-  // Seeds
-  ctx.fillStyle = type.seed;
-  const seedCount = 6;
-  for (let i = 0; i < seedCount; i++) {
-    const a = (i / seedCount) * Math.PI * 2;
+  if (type.isAlpha) {
+    // Colorful A–Z bubble tile with big bold letter + tiny clue emoji
+    ctx.save();
+    ctx.shadowColor = type.ring;
+    ctx.shadowBlur = 16;
     ctx.beginPath();
-    ctx.ellipse(
-      Math.cos(a) * r * 0.42,
-      Math.sin(a) * r * 0.42,
-      r * 0.09,
-      r * 0.05,
-      a,
-      0,
-      Math.PI * 2
-    );
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+    bg.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+    bg.addColorStop(1, "rgba(226, 232, 240, 0.94)");
+    ctx.fillStyle = bg;
     ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = type.ring;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `900 ${Math.round(r * 1.05)}px "Inter", "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = "#0f172a";
+    ctx.fillText(type.letter, 0, -r * 0.12);
+
+    ctx.font = `${Math.round(r * 0.58)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+    ctx.fillText(type.emoji, 0, r * 0.52);
+    ctx.restore();
+    return;
   }
 
-  // Gloss shine
+  // Vibrant recognizable fruit bubble with crisp native color emoji
+  ctx.save();
   ctx.beginPath();
-  ctx.arc(-r * 0.28, -r * 0.3, r * 0.18, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(15, 23, 42, 0.52)";
   ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = type.ring || type.juice;
+  ctx.shadowColor = type.ring || type.juice;
+  ctx.shadowBlur = 14;
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `${Math.round(r * 1.48)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.fillText(type.emoji, 0, r * 0.06);
+  ctx.restore();
 }
 
 function drawBomb(r, nowSec) {
@@ -1947,6 +2005,18 @@ diffButtons.forEach((btn) => {
     difficultyLevel = btn.dataset.difficulty;
     updateDifficultyBadge();
     refreshBestLabels();
+  });
+});
+
+kidsSubButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    kidsSubButtons.forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-checked", "false");
+    });
+    btn.classList.add("active");
+    btn.setAttribute("aria-checked", "true");
+    kidsSubMode = btn.dataset.kidssub;
   });
 });
 

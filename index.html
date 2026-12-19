@@ -131,9 +131,22 @@
           </button>
         </div>
 
-        <p id="kidsNote" class="kids-note hidden">
-          🌈 Giant bouncy fruits, zero bombs, no timer, and endless cheerful fun!
-        </p>
+        <div id="kidsPanel" class="kids-panel hidden">
+          <p class="kids-note">
+            🌈 Giant slow fruits, zero bombs, no timer &amp; voice readout for A–Z!
+          </p>
+          <div class="kids-sub-switch" role="radiogroup" aria-label="Kids Mode content">
+            <button class="kids-sub-btn active" role="radio" aria-checked="true" data-kidssub="mix">
+              🎉 Fruits + A–Z
+            </button>
+            <button class="kids-sub-btn" role="radio" aria-checked="false" data-kidssub="fruits">
+              🍎 Fruits Only
+            </button>
+            <button class="kids-sub-btn" role="radio" aria-checked="false" data-kidssub="abc">
+              🔤 A–Z Alphabet
+            </button>
+          </div>
+        </div>
 
         <div class="cta-group">
           <button id="startHandBtn" class="btn btn-primary">
