@@ -1,5 +1,9 @@
 # AirSlice — Gesture-Controlled Fruit Slicer
 
+![AirSlice Banner](assets/og-thumbnail.jpg)
+
+**Live Demo:** [https://airslice-five.vercel.app/](https://airslice-five.vercel.app/)
+
 A fast, zero-build browser game where your **index finger becomes a glowing blade**. Powered by **MediaPipe HandLandmarker**, **HTML5 Canvas**, and the **Web Audio API**, everything runs 100% client-side—no server, no build step, and your webcam feed never leaves your device.
 
 ## Features
