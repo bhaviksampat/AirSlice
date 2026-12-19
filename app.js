@@ -231,23 +231,41 @@ let fruits = [];
 let halves = [];
 let particles = [];
 let popups = [];
-let bladeTrail = []; // { x, y, life }
+let bladeTrail = []; // mouse/touch trail: { x, y, life }
 let shockwaves = []; // { x, y, r, maxR, life }
 let ambientDots = [];
 
-// Pointer / Hand tracking state
+// Dual-hand tracking state (Left = cyan, Right = coral)
+const HAND_THEMES = [
+  { color: "#38f8d4", rgb: "56, 248, 212" },
+  { color: "#ff4d8d", rgb: "255, 77, 141" },
+];
+
+function createHandSlot(index) {
+  return {
+    index,
+    color: HAND_THEMES[index].color,
+    rgb: HAND_THEMES[index].rgb,
+    visible: false,
+    landmarks: null,
+    smoothedTip: null,
+    prevTip: null,
+    palmCenter: null,
+    gesture: "NONE",
+    gestureHistory: [],
+    trail: [],
+    handedness: "",
+  };
+}
+
 let handLandmarker = null;
 let mediaStream = null;
 let lastVideoTime = -1;
 let lastDetectTs = 0;
 let trackingErrorShown = false;
-let latestLandmarks = null;
-let handVisible = false;
-let smoothedTip = null;
-let prevTip = null;
-let palmCenter = null;
+let trackedHands = [createHandSlot(0), createHandSlot(1)];
 let activeGesture = "NONE";
-let gestureHistory = [];
+let palmPauseAnchor = null;
 let slowMoActive = false;
 let magnetActive = false;
 let shockwaveCooldown = 0;
@@ -523,7 +541,7 @@ async function initHandTracking() {
           delegate: "GPU",
         },
         runningMode: "VIDEO",
-        numHands: 1,
+        numHands: 2,
         minHandDetectionConfidence: 0.45,
         minHandPresenceConfidence: 0.45,
         minTrackingConfidence: 0.4,
@@ -536,7 +554,7 @@ async function initHandTracking() {
           delegate: "CPU",
         },
         runningMode: "VIDEO",
-        numHands: 1,
+        numHands: 2,
         minHandDetectionConfidence: 0.45,
         minHandPresenceConfidence: 0.45,
         minTrackingConfidence: 0.4,
@@ -551,13 +569,9 @@ function stopCamera() {
     mediaStream = null;
   }
   video.srcObject = null;
-  latestLandmarks = null;
-  handVisible = false;
-  smoothedTip = null;
-  prevTip = null;
-  palmCenter = null;
+  trackedHands = [createHandSlot(0), createHandSlot(1)];
   activeGesture = "NONE";
-  gestureHistory = [];
+  palmPauseAnchor = null;
   slowMoActive = false;
   magnetActive = false;
   trackingErrorShown = false;
@@ -614,14 +628,14 @@ function classifyGesture(landmarks) {
   return "POINT";
 }
 
-function getSmoothedGesture(rawGesture) {
-  gestureHistory.push(rawGesture);
-  if (gestureHistory.length > 5) gestureHistory.shift();
+function getSmoothedGesture(history, rawGesture) {
+  history.push(rawGesture);
+  if (history.length > 5) history.shift();
 
   const counts = {};
   let best = rawGesture;
   let bestCount = 0;
-  for (const g of gestureHistory) {
+  for (const g of history) {
     counts[g] = (counts[g] || 0) + 1;
     if (counts[g] > bestCount) {
       bestCount = counts[g];
@@ -633,9 +647,12 @@ function getSmoothedGesture(rawGesture) {
 
 function updateGestureDock() {
   if (inputMode !== "hand") return;
+  const visibleGestures = new Set(
+    trackedHands.filter((h) => h.visible).map((h) => h.gesture)
+  );
   for (const pill of gesturePills) {
     const g = pill.dataset.gesture;
-    pill.classList.toggle("active", handVisible && activeGesture === g);
+    pill.classList.toggle("active", visibleGestures.has(g));
     if (g === "PEACE") {
       pill.classList.toggle("cooling", shockwaveCooldown > 0.05);
     }
@@ -657,7 +674,54 @@ function triggerShockwave(cx, cy) {
   playShockwaveSound();
 }
 
-// Update hand detection
+// Match detected MediaPipe hands to persistent Left/Right tracking slots so trails never swap
+function assignHandsToSlots(detectedLandmarks, detectedHandedness) {
+  const assignments = [];
+  const usedSlots = new Set();
+  const usedDet = new Set();
+
+  // First pass: nearest-neighbor to previously visible slots
+  const candidates = [];
+  for (let d = 0; d < detectedLandmarks.length; d++) {
+    const center = landmarkToCanvas(detectedLandmarks[d][9]);
+    for (let s = 0; s < trackedHands.length; s++) {
+      if (trackedHands[s].visible && trackedHands[s].palmCenter) {
+        const dist = Math.hypot(
+          center.x - trackedHands[s].palmCenter.x,
+          center.y - trackedHands[s].palmCenter.y
+        );
+        candidates.push({ d, s, dist });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.dist - b.dist);
+  for (const c of candidates) {
+    if (!usedDet.has(c.d) && !usedSlots.has(c.s)) {
+      assignments.push({ slotIdx: c.s, detIdx: c.d });
+      usedDet.add(c.d);
+      usedSlots.add(c.s);
+    }
+  }
+
+  // Second pass: assign remaining detections by handedness label or first free slot
+  for (let d = 0; d < detectedLandmarks.length; d++) {
+    if (usedDet.has(d)) continue;
+    const hName = detectedHandedness?.[d]?.[0]?.categoryName || "";
+    let preferred = hName === "Right" ? 1 : hName === "Left" ? 0 : -1;
+    if (preferred === -1 || usedSlots.has(preferred)) {
+      preferred = trackedHands.findIndex((_, idx) => !usedSlots.has(idx));
+    }
+    if (preferred >= 0) {
+      assignments.push({ slotIdx: preferred, detIdx: d });
+      usedDet.add(d);
+      usedSlots.add(preferred);
+    }
+  }
+
+  return assignments;
+}
+
+// Update dual-hand detection
 function processHandFrame(nowMs) {
   if (inputMode !== "hand" || !handLandmarker || video.readyState < 2) return;
   if (video.currentTime === lastVideoTime) return;
@@ -680,119 +744,139 @@ function processHandFrame(nowMs) {
     return;
   }
 
-  if (results && results.landmarks && results.landmarks.length > 0) {
-    latestLandmarks = results.landmarks[0];
-    handVisible = true;
-    activeGesture = getSmoothedGesture(classifyGesture(latestLandmarks));
+  const detectedLandmarks = (results && results.landmarks) || [];
+  const detectedHandedness = (results && results.handedness) || [];
+  const assignments = assignHandsToSlots(detectedLandmarks, detectedHandedness);
+  const updatedSlots = new Set();
 
-    const rawCenter = landmarkToCanvas(latestLandmarks[9]);
-    if (!palmCenter) {
-      palmCenter = { x: rawCenter.x, y: rawCenter.y };
+  let anySlowMo = false;
+  let anyMagnet = false;
+  let steadyPalmHand = null;
+
+  for (const { slotIdx, detIdx } of assignments) {
+    const slot = trackedHands[slotIdx];
+    const lm = detectedLandmarks[detIdx];
+    updatedSlots.add(slotIdx);
+
+    slot.landmarks = lm;
+    slot.visible = true;
+    slot.handedness = detectedHandedness?.[detIdx]?.[0]?.categoryName || (slotIdx === 0 ? "L" : "R");
+    slot.gesture = getSmoothedGesture(slot.gestureHistory, classifyGesture(lm));
+
+    const rawCenter = landmarkToCanvas(lm[9]);
+    if (!slot.palmCenter) {
+      slot.palmCenter = { x: rawCenter.x, y: rawCenter.y };
     } else {
-      palmCenter.x += (rawCenter.x - palmCenter.x) * 0.45;
-      palmCenter.y += (rawCenter.y - palmCenter.y) * 0.45;
+      slot.palmCenter.x += (rawCenter.x - slot.palmCenter.x) * 0.45;
+      slot.palmCenter.y += (rawCenter.y - slot.palmCenter.y) * 0.45;
     }
 
     // Use index tip (8) normally, pinch midpoint during PINCH
     const tipSource =
-      activeGesture === "PINCH"
+      slot.gesture === "PINCH"
         ? {
-            x: (latestLandmarks[4].x + latestLandmarks[8].x) * 0.5,
-            y: (latestLandmarks[4].y + latestLandmarks[8].y) * 0.5,
+            x: (lm[4].x + lm[8].x) * 0.5,
+            y: (lm[4].y + lm[8].y) * 0.5,
           }
-        : latestLandmarks[8];
+        : lm[8];
 
     const rawTip = landmarkToCanvas(tipSource);
-    if (!smoothedTip) {
-      smoothedTip = { x: rawTip.x, y: rawTip.y };
-      prevTip = { x: rawTip.x, y: rawTip.y };
+    if (!slot.smoothedTip) {
+      slot.smoothedTip = { x: rawTip.x, y: rawTip.y };
+      slot.prevTip = { x: rawTip.x, y: rawTip.y };
     } else {
-      prevTip = { x: smoothedTip.x, y: smoothedTip.y };
-      // Adaptive smoothing: faster moves stay snappy, slow moves stay steady
-      const jump = Math.hypot(rawTip.x - smoothedTip.x, rawTip.y - smoothedTip.y);
+      slot.prevTip = { x: slot.smoothedTip.x, y: slot.smoothedTip.y };
+      const jump = Math.hypot(rawTip.x - slot.smoothedTip.x, rawTip.y - slot.smoothedTip.y);
       const alpha = Math.min(0.88, Math.max(0.42, jump / 50));
-      smoothedTip.x += (rawTip.x - smoothedTip.x) * alpha;
-      smoothedTip.y += (rawTip.y - smoothedTip.y) * alpha;
+      slot.smoothedTip.x += (rawTip.x - slot.smoothedTip.x) * alpha;
+      slot.smoothedTip.y += (rawTip.y - slot.smoothedTip.y) * alpha;
     }
 
-    const moveDist = Math.hypot(smoothedTip.x - prevTip.x, smoothedTip.y - prevTip.y);
+    const moveDist = Math.hypot(
+      slot.smoothedTip.x - slot.prevTip.x,
+      slot.smoothedTip.y - slot.prevTip.y
+    );
 
-    // Apply live gesture powers
     if (phase === "playing") {
-      slowMoActive = activeGesture === "FIST";
-      magnetActive = activeGesture === "PINCH";
+      if (slot.gesture === "FIST") anySlowMo = true;
+      if (slot.gesture === "PINCH") anyMagnet = true;
 
-      if (activeGesture === "PEACE" && shockwaveCooldown <= 0) {
-        triggerShockwave(palmCenter.x, palmCenter.y);
+      if (slot.gesture === "PEACE" && shockwaveCooldown <= 0) {
+        triggerShockwave(slot.palmCenter.x, slot.palmCenter.y);
       }
 
-      // Add to blade trail whenever moving or pointing
-      if (activeGesture !== "FIST" && activeGesture !== "PINCH") {
-        bladeTrail.push({ x: smoothedTip.x, y: smoothedTip.y, life: 1 });
+      if (slot.gesture !== "FIST" && slot.gesture !== "PINCH") {
+        slot.trail.push({ x: slot.smoothedTip.x, y: slot.smoothedTip.y, life: 1 });
         if (moveDist > 26) playWhooshSound();
       }
 
-      // Open palm held steadily pauses the game
-      if (activeGesture === "PALM" && moveDist < 22) {
-        if (palmHoldStart === null) palmHoldStart = nowMs;
-        palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
-        if (palmHoldProgress >= 1) {
-          palmHoldStart = null;
-          palmHoldProgress = 0;
-          togglePause();
-        }
-      } else {
-        palmHoldStart = null;
-        palmHoldProgress = 0;
+      if (slot.gesture === "PALM" && moveDist < 22 && !steadyPalmHand) {
+        steadyPalmHand = slot;
       }
     } else if (phase === "paused") {
-      slowMoActive = false;
-      magnetActive = false;
-      // Hold open palm while paused to resume hands-free!
-      if (activeGesture === "PALM") {
-        if (palmHoldStart === null) palmHoldStart = nowMs;
-        palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
-        if (palmHoldProgress >= 1) {
-          palmHoldStart = null;
-          palmHoldProgress = 0;
-          togglePause();
-        }
-      } else {
-        palmHoldStart = null;
-        palmHoldProgress = 0;
+      if (slot.gesture === "PALM" && !steadyPalmHand) {
+        steadyPalmHand = slot;
       }
-    } else {
-      slowMoActive = false;
-      magnetActive = false;
+    }
+  }
+
+  // Clear slots that disappeared this frame (keep fading trails alive)
+  for (let s = 0; s < trackedHands.length; s++) {
+    if (!updatedSlots.has(s)) {
+      const slot = trackedHands[s];
+      slot.visible = false;
+      slot.landmarks = null;
+      slot.prevTip = null;
+      slot.smoothedTip = null;
+      slot.palmCenter = null;
+      slot.gesture = "NONE";
+      slot.gestureHistory = [];
+    }
+  }
+
+  slowMoActive = phase === "playing" && anySlowMo;
+  magnetActive = phase === "playing" && anyMagnet;
+
+  // Open palm hold pauses or resumes hands-free
+  if (steadyPalmHand && (phase === "playing" || phase === "paused")) {
+    palmPauseAnchor = steadyPalmHand.palmCenter || steadyPalmHand.smoothedTip;
+    if (palmHoldStart === null) palmHoldStart = nowMs;
+    palmHoldProgress = Math.min(1, (nowMs - palmHoldStart) / PALM_PAUSE_HOLD_MS);
+    if (palmHoldProgress >= 1) {
       palmHoldStart = null;
       palmHoldProgress = 0;
+      palmPauseAnchor = null;
+      togglePause();
     }
+  } else {
+    palmHoldStart = null;
+    palmHoldProgress = 0;
+    palmPauseAnchor = null;
+  }
 
-    const meta = GESTURE_META[activeGesture] || GESTURE_META.NONE;
+  const visibleHands = trackedHands.filter((h) => h.visible);
+  activeGesture = visibleHands.length > 0 ? visibleHands[0].gesture : "NONE";
+
+  if (visibleHands.length > 0) {
     trackingChip.classList.add("detected");
     trackingChip.classList.remove("mouse");
     if (palmHoldProgress > 0.12) {
       trackingText.textContent =
         phase === "paused" ? "🖐️ Hold open palm to resume..." : "🖐️ Hold open palm to pause...";
-    } else if (activeGesture === "PEACE" && shockwaveCooldown > 0.05) {
-      trackingText.textContent = `✌️ Shockwave recharging (${shockwaveCooldown.toFixed(1)}s)`;
     } else {
-      trackingText.textContent = `${meta.emoji} ${meta.label}`;
+      const parts = visibleHands.map((h) => {
+        const meta = GESTURE_META[h.gesture] || GESTURE_META.NONE;
+        if (h.gesture === "PEACE" && shockwaveCooldown > 0.05) {
+          return `✌️ ${shockwaveCooldown.toFixed(1)}s`;
+        }
+        return `${meta.emoji} ${meta.label}`;
+      });
+      const prefix = visibleHands.length === 2 ? "2 hands • " : "";
+      trackingText.textContent = prefix + parts.join("  |  ");
     }
   } else {
-    latestLandmarks = null;
-    handVisible = false;
-    prevTip = null;
-    smoothedTip = null;
-    palmCenter = null;
-    activeGesture = "NONE";
-    gestureHistory = [];
-    slowMoActive = false;
-    magnetActive = false;
-    palmHoldStart = null;
-    palmHoldProgress = 0;
     trackingChip.classList.remove("detected", "mouse");
-    trackingText.textContent = "Show your hand to the camera";
+    trackingText.textContent = "Show one or both hands to the camera";
   }
 
   updateGestureDock();
@@ -821,7 +905,9 @@ function resetRoundState() {
   particles = [];
   popups = [];
   bladeTrail = [];
+  for (const h of trackedHands) h.trail = [];
   shockwaves = [];
+  palmPauseAnchor = null;
   slowMoActive = false;
   magnetActive = false;
   shockwaveCooldown = 0;
@@ -1180,11 +1266,17 @@ function update(dt) {
   screenShake = Math.max(0, screenShake - dt * 42);
   flashAlpha = Math.max(0, flashAlpha - dt * 1.9);
 
-  // Decay blade trail
+  // Decay blade trails (mouse + both hand blades)
   for (const pt of bladeTrail) {
     pt.life -= dt * 5.2;
   }
   bladeTrail = bladeTrail.filter((pt) => pt.life > 0);
+  for (const h of trackedHands) {
+    for (const pt of h.trail) {
+      pt.life -= dt * 5.2;
+    }
+    h.trail = h.trail.filter((pt) => pt.life > 0);
+  }
 
   // Expand shockwaves and auto-slice fruits (safely skipping bombs!)
   for (const sw of shockwaves) {
@@ -1242,29 +1334,38 @@ function update(dt) {
       Math.random() * 0.32;
   }
 
-  // Check blade slice segment (active in POINT/PEACE/PALM motion, suppressed during FIST slow-mo & PINCH magnet)
-  if (
-    inputMode === "hand" &&
-    handVisible &&
-    prevTip &&
-    smoothedTip &&
-    activeGesture !== "FIST" &&
-    activeGesture !== "PINCH"
-  ) {
-    checkSlices(prevTip.x, prevTip.y, smoothedTip.x, smoothedTip.y);
-    prevTip = { x: smoothedTip.x, y: smoothedTip.y };
+  // Check blade slice segments for BOTH hands independently
+  if (inputMode === "hand") {
+    for (const h of trackedHands) {
+      if (
+        h.visible &&
+        h.prevTip &&
+        h.smoothedTip &&
+        h.gesture !== "FIST" &&
+        h.gesture !== "PINCH"
+      ) {
+        checkSlices(h.prevTip.x, h.prevTip.y, h.smoothedTip.x, h.smoothedTip.y);
+        h.prevTip = { x: h.smoothedTip.x, y: h.smoothedTip.y };
+        if (phase !== "playing") return;
+      }
+    }
   }
 
-  // Move fruits (and pull toward hand during PINCH magnet gesture)
+  // Move fruits (and pull toward any pinching hand during PINCH magnet gesture)
+  const magnetHands = trackedHands.filter(
+    (h) => h.visible && h.gesture === "PINCH" && h.smoothedTip
+  );
   for (const f of fruits) {
-    if (magnetActive && smoothedTip && !f.isBomb) {
-      const dx = smoothedTip.x - f.x;
-      const dy = smoothedTip.y - f.y;
-      const d = Math.hypot(dx, dy);
-      if (d > 25 && d < Math.min(width, height) * 0.65) {
-        const pull = 1200 * worldDt;
-        f.vx += (dx / d) * pull;
-        f.vy += (dy / d) * pull - f.gravity * 0.65 * worldDt;
+    if (!f.isBomb && magnetHands.length > 0) {
+      for (const mh of magnetHands) {
+        const dx = mh.smoothedTip.x - f.x;
+        const dy = mh.smoothedTip.y - f.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 25 && d < Math.min(width, height) * 0.65) {
+          const pull = 1200 * worldDt;
+          f.vx += (dx / d) * pull;
+          f.vy += (dy / d) * pull - f.gravity * 0.65 * worldDt;
+        }
       }
     }
 
@@ -1357,90 +1458,101 @@ function drawBackground() {
 }
 
 function drawHandSkeleton() {
-  if (inputMode !== "hand" || !latestLandmarks) return;
+  if (inputMode !== "hand") return;
 
-  const meta = GESTURE_META[activeGesture] || GESTURE_META.NONE;
+  for (const h of trackedHands) {
+    if (!h.visible || !h.landmarks) continue;
 
-  if (showSkeleton) {
-    ctx.save();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = meta.color;
-    ctx.globalAlpha = 0.72;
-    ctx.lineCap = "round";
+    const meta = GESTURE_META[h.gesture] || GESTURE_META.NONE;
+    const boneColor = h.gesture === "POINT" ? h.color : meta.color;
 
-    for (const [a, b] of HAND_CONNECTIONS) {
-      const pa = landmarkToCanvas(latestLandmarks[a]);
-      const pb = landmarkToCanvas(latestLandmarks[b]);
+    if (showSkeleton) {
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = boneColor;
+      ctx.globalAlpha = 0.78;
+      ctx.lineCap = "round";
+
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const pa = landmarkToCanvas(h.landmarks[a]);
+        const pb = landmarkToCanvas(h.landmarks[b]);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < h.landmarks.length; i++) {
+        const p = landmarkToCanvas(h.landmarks[i]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, i === 8 ? 9 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = i === 8 ? boneColor : "rgba(255,255,255,0.9)";
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Glowing active-point reticle
+    if (h.smoothedTip) {
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(pa.x, pa.y);
-      ctx.lineTo(pb.x, pb.y);
+      ctx.arc(h.smoothedTip.x, h.smoothedTip.y, h.gesture === "PINCH" ? 20 : 12, 0, Math.PI * 2);
+      ctx.strokeStyle = boneColor;
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = boneColor;
+      ctx.shadowBlur = 14;
       ctx.stroke();
+      ctx.restore();
     }
 
-    ctx.globalAlpha = 1;
-    for (let i = 0; i < latestLandmarks.length; i++) {
-      const p = landmarkToCanvas(latestLandmarks[i]);
+    // Compact floating live gesture tag above each hand
+    if (h.palmCenter && h.gesture !== "NONE") {
+      ctx.save();
+      const label = `${meta.emoji} ${meta.label}`;
+      ctx.font = `800 13px "Inter", system-ui, sans-serif`;
+      const tw = ctx.measureText(label).width;
+      const bx = h.palmCenter.x - tw / 2 - 10;
+      const by = Math.max(76, h.palmCenter.y - 68);
+      ctx.fillStyle = "rgba(8, 12, 24, 0.8)";
+      ctx.strokeStyle = boneColor;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, i === 8 ? 9 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = i === 8 ? meta.color : "rgba(255,255,255,0.88)";
+      if (ctx.roundRect) {
+        ctx.roundRect(bx, by, tw + 20, 24, 12);
+      } else {
+        ctx.rect(bx, by, tw + 20, 24);
+      }
       ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, h.palmCenter.x, by + 12);
+      ctx.restore();
     }
-    ctx.restore();
-  }
-
-  // Always show glowing active-point reticle + compact live gesture tag near hand
-  if (smoothedTip) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(smoothedTip.x, smoothedTip.y, activeGesture === "PINCH" ? 20 : 12, 0, Math.PI * 2);
-    ctx.strokeStyle = meta.color;
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = meta.color;
-    ctx.shadowBlur = 14;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  if (palmCenter && activeGesture !== "NONE") {
-    ctx.save();
-    const label = `${meta.emoji} ${meta.label}`;
-    ctx.font = `800 13px "Inter", system-ui, sans-serif`;
-    const tw = ctx.measureText(label).width;
-    const bx = palmCenter.x - tw / 2 - 10;
-    const by = Math.max(76, palmCenter.y - 68);
-    ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
-    ctx.strokeStyle = meta.color;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(bx, by, tw + 20, 24, 12);
-    } else {
-      ctx.rect(bx, by, tw + 20, 24);
-    }
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#f8fafc";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, palmCenter.x, by + 12);
-    ctx.restore();
   }
 }
 
 function drawMagnetTethers() {
-  if (!magnetActive || !smoothedTip) return;
+  const magnetHands = trackedHands.filter(
+    (h) => h.visible && h.gesture === "PINCH" && h.smoothedTip
+  );
+  if (magnetHands.length === 0) return;
   ctx.save();
   ctx.lineWidth = 2.5;
   ctx.setLineDash([7, 7]);
   ctx.strokeStyle = "rgba(192, 132, 252, 0.78)";
-  for (const f of fruits) {
-    if (f.isBomb) continue;
-    const d = Math.hypot(smoothedTip.x - f.x, smoothedTip.y - f.y);
-    if (d < Math.min(width, height) * 0.65) {
-      ctx.beginPath();
-      ctx.moveTo(smoothedTip.x, smoothedTip.y);
-      ctx.lineTo(f.x, f.y);
-      ctx.stroke();
+  for (const mh of magnetHands) {
+    for (const f of fruits) {
+      if (f.isBomb) continue;
+      const d = Math.hypot(mh.smoothedTip.x - f.x, mh.smoothedTip.y - f.y);
+      if (d < Math.min(width, height) * 0.65) {
+        ctx.beginPath();
+        ctx.moveTo(mh.smoothedTip.x, mh.smoothedTip.y);
+        ctx.lineTo(f.x, f.y);
+        ctx.stroke();
+      }
     }
   }
   ctx.setLineDash([]);
@@ -1607,19 +1719,19 @@ function drawHalves() {
   }
 }
 
-function drawBladeTrail() {
-  if (bladeTrail.length < 2) return;
+function drawSingleTrail(trail, rgb) {
+  if (trail.length < 2) return;
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  for (let i = 1; i < bladeTrail.length; i++) {
-    const p0 = bladeTrail[i - 1];
-    const p1 = bladeTrail[i];
+  for (let i = 1; i < trail.length; i++) {
+    const p0 = trail[i - 1];
+    const p1 = trail[i];
     const life = Math.max(0, p1.life);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.lineTo(p1.x, p1.y);
-    ctx.strokeStyle = `rgba(56, 248, 212, ${life * 0.85})`;
+    ctx.strokeStyle = `rgba(${rgb}, ${life * 0.85})`;
     ctx.lineWidth = life * 16;
     ctx.stroke();
 
@@ -1633,12 +1745,19 @@ function drawBladeTrail() {
   ctx.restore();
 }
 
+function drawBladeTrail() {
+  drawSingleTrail(bladeTrail, "56, 248, 212");
+  for (const h of trackedHands) {
+    drawSingleTrail(h.trail, h.rgb);
+  }
+}
+
 function drawPalmPauseRing() {
-  if (palmHoldProgress <= 0.05 || !smoothedTip) return;
+  if (palmHoldProgress <= 0.05 || !palmPauseAnchor) return;
   ctx.save();
-  ctx.translate(smoothedTip.x, smoothedTip.y);
+  ctx.translate(palmPauseAnchor.x, palmPauseAnchor.y);
   ctx.beginPath();
-  ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * palmHoldProgress);
+  ctx.arc(0, 0, 38, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * palmHoldProgress);
   ctx.strokeStyle = "#ffd166";
   ctx.lineWidth = 5;
   ctx.lineCap = "round";

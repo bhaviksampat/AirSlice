@@ -4,7 +4,7 @@ A fast, zero-build browser game where your **index finger becomes a glowing blad
 
 ## Features
 
-- **Real-Time Hand Tracking:** Uses `@mediapipe/tasks-vision` (HandLandmarker) with adaptive exponential smoothing and exact mirrored cover-crop coordinate mapping so the blade stays locked to your fingertip on any screen ratio.
+- **Real-Time Dual-Hand Tracking:** Uses `@mediapipe/tasks-vision` (HandLandmarker with `numHands: 2`), persistent Left/Right slot matching (cyan & coral blades), adaptive exponential smoothing, and exact mirrored cover-crop coordinate mapping so both hands slice independently on any screen ratio.
 - **Instant Mouse / Touch Fallback:** Visitors without a webcam (or who decline camera permissions) can play immediately by dragging/swiping.
 - **Two Game Modes:**
   - **Arcade:** Lives + escalating wave speed, bonus golden starfruits (`+30`), and bombs.
