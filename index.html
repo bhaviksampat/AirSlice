@@ -38,6 +38,7 @@
           <span class="label">TIME</span>
           <span id="timerVal" class="value">60</span>
         </div>
+        <div id="difficultyBadge" class="diff-badge medium">MEDIUM</div>
       </div>
 
       <div class="hud-right">
@@ -102,11 +103,26 @@
         <div class="mode-switch" role="radiogroup" aria-label="Game mode">
           <button class="mode-btn active" role="radio" aria-checked="true" data-mode="arcade">
             <strong>Arcade</strong>
-            <span>3 lives • Bombs active</span>
+            <span>Lives • Bombs active</span>
           </button>
           <button class="mode-btn" role="radio" aria-checked="false" data-mode="zen">
             <strong>Zen</strong>
             <span>60s sprint • No bombs</span>
+          </button>
+        </div>
+
+        <div class="diff-switch" role="radiogroup" aria-label="Difficulty level">
+          <button class="diff-btn" role="radio" aria-checked="false" data-difficulty="easy">
+            <strong>Easy</strong>
+            <span>Chill pace</span>
+          </button>
+          <button class="diff-btn active" role="radio" aria-checked="true" data-difficulty="medium">
+            <strong>Medium</strong>
+            <span>Balanced</span>
+          </button>
+          <button class="diff-btn" role="radio" aria-checked="false" data-difficulty="hard">
+            <strong>Hard</strong>
+            <span>Fast • 1.5× pts</span>
           </button>
         </div>
 

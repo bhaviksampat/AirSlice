@@ -7,8 +7,12 @@ A fast, zero-build browser game where your **index finger becomes a glowing blad
 - **Real-Time Hand Tracking:** Uses `@mediapipe/tasks-vision` (HandLandmarker) with adaptive exponential smoothing and exact mirrored cover-crop coordinate mapping so the blade stays locked to your fingertip on any screen ratio.
 - **Instant Mouse / Touch Fallback:** Visitors without a webcam (or who decline camera permissions) can play immediately by dragging/swiping.
 - **Two Game Modes:**
-  - **Arcade:** 3 lives, escalating wave speed, bonus golden starfruits (`+30`), and bombs.
+  - **Arcade:** Lives + escalating wave speed, bonus golden starfruits (`+30`), and bombs.
   - **Zen:** 60-second sprint with no bombs—pure combo chasing.
+- **Three Difficulty Levels:**
+  - **Easy:** 5 lives, larger/slower fruits, gentle spawn rate, rare bombs (6%–12%).
+  - **Medium:** 3 lives, balanced speed & wave scaling, moderate bombs (14%–26%).
+  - **Hard:** 3 lives, fast gravity, rapid multi-fruit waves, smaller fruits, frequent bombs (22%–37%), and **1.5× score multiplier**.
 - **Gesture Controls (Live 5-Gesture Classifier):**
   - `☝️ Point (Index finger)` — Slice fruits and build combos
   - `✊ Fist` — **Slow-Mo** time freeze (`0.36x` speed)

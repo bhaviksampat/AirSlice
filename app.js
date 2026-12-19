@@ -77,9 +77,58 @@ const STAR_FRUIT = {
 const STORAGE_KEY_ARCADE = "airslice_best_arcade_v1";
 const STORAGE_KEY_ZEN = "airslice_best_zen_v1";
 const ZEN_DURATION = 60;
-const MAX_LIVES = 3;
 const PALM_PAUSE_HOLD_MS = 950;
 const SHOCKWAVE_COOLDOWN = 4.5;
+const DIFFICULTY_CONFIG = {
+  easy: {
+    label: "Easy",
+    lives: 5,
+    gravity: 640,
+    spawnBase: 1.95,
+    spawnMin: 1.25,
+    spawnRampSec: 80,
+    doubleChanceBase: 0.12,
+    doubleChanceRamp: 0.28,
+    tripleChanceRamp: 0,
+    bombBase: 0.06,
+    bombRamp: 0.06,
+    starChance: 0.11,
+    fruitScale: 1.15,
+    scoreMult: 1,
+  },
+  medium: {
+    label: "Medium",
+    lives: 3,
+    gravity: 820,
+    spawnBase: 1.55,
+    spawnMin: 0.78,
+    spawnRampSec: 65,
+    doubleChanceBase: 0.28,
+    doubleChanceRamp: 0.42,
+    tripleChanceRamp: 0.32,
+    bombBase: 0.14,
+    bombRamp: 0.12,
+    starChance: 0.08,
+    fruitScale: 1.0,
+    scoreMult: 1,
+  },
+  hard: {
+    label: "Hard",
+    lives: 3,
+    gravity: 1080,
+    spawnBase: 1.12,
+    spawnMin: 0.5,
+    spawnRampSec: 50,
+    doubleChanceBase: 0.5,
+    doubleChanceRamp: 0.42,
+    tripleChanceRamp: 0.55,
+    bombBase: 0.22,
+    bombRamp: 0.15,
+    starChance: 0.07,
+    fruitScale: 0.88,
+    scoreMult: 1.5,
+  },
+};
 const GESTURE_META = {
   POINT: { emoji: "☝️", label: "SLICE", color: "#38f8d4" },
   FIST: { emoji: "✊", label: "SLOW-MO", color: "#60a5fa" },
@@ -102,6 +151,7 @@ const comboText = document.getElementById("comboText");
 const livesDisplay = document.getElementById("livesDisplay");
 const timerDisplay = document.getElementById("timerDisplay");
 const timerVal = document.getElementById("timerVal");
+const difficultyBadge = document.getElementById("difficultyBadge");
 
 const toggleBgBtn = document.getElementById("toggleBgBtn");
 const toggleSkeletonBtn = document.getElementById("toggleSkeletonBtn");
@@ -128,6 +178,7 @@ const startHandBtn = document.getElementById("startHandBtn");
 const startMouseBtn = document.getElementById("startMouseBtn");
 const statusMsg = document.getElementById("statusMsg");
 const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+const diffButtons = Array.from(document.querySelectorAll(".diff-btn"));
 const startBestArcade = document.getElementById("startBestArcade");
 const startBestZen = document.getElementById("startBestZen");
 
@@ -152,13 +203,14 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 let phase = "menu"; // menu | loading | playing | paused | gameover
 let mode = "arcade"; // arcade | zen
+let difficultyLevel = "medium"; // easy | medium | hard
 let inputMode = "mouse"; // hand | mouse
 let showWebcamBg = true;
 let showSkeleton = true;
 let muted = false;
 
 let score = 0;
-let lives = MAX_LIVES;
+let lives = DIFFICULTY_CONFIG.medium.lives;
 let timeLeft = ZEN_DURATION;
 let slicedCount = 0;
 let maxCombo = 0;
@@ -351,21 +403,36 @@ function playShockwaveSound() {
   osc.stop(now + 0.44);
 }
 
-// Storage helpers
-function getBest(m) {
-  const key = m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
-  return Number(localStorage.getItem(key) || 0);
+// Storage helpers (scoped per mode + difficulty)
+function getDiffConfig() {
+  return DIFFICULTY_CONFIG[difficultyLevel] || DIFFICULTY_CONFIG.medium;
 }
 
-function setBest(m, value) {
-  const key = m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
-  localStorage.setItem(key, String(value));
+function getStorageKey(m, diff = difficultyLevel) {
+  if (diff === "medium") {
+    return m === "zen" ? STORAGE_KEY_ZEN : STORAGE_KEY_ARCADE;
+  }
+  return `airslice_best_${m}_${diff}_v1`;
+}
+
+function getBest(m, diff = difficultyLevel) {
+  return Number(localStorage.getItem(getStorageKey(m, diff)) || 0);
+}
+
+function setBest(m, value, diff = difficultyLevel) {
+  localStorage.setItem(getStorageKey(m, diff), String(value));
+}
+
+function updateDifficultyBadge() {
+  const cfg = getDiffConfig();
+  difficultyBadge.textContent = cfg.label.toUpperCase();
+  difficultyBadge.className = `diff-badge ${difficultyLevel}`;
 }
 
 function refreshBestLabels() {
-  startBestArcade.textContent = String(getBest("arcade"));
-  startBestZen.textContent = String(getBest("zen"));
-  bestVal.textContent = String(getBest(mode));
+  startBestArcade.textContent = String(getBest("arcade", difficultyLevel));
+  startBestZen.textContent = String(getBest("zen", difficultyLevel));
+  bestVal.textContent = String(getBest(mode, difficultyLevel));
 }
 
 // Resize & ambient particles
@@ -733,8 +800,9 @@ function processHandFrame(nowMs) {
 
 // Game lifecycle
 function resetRoundState() {
+  const cfg = getDiffConfig();
   score = 0;
-  lives = MAX_LIVES;
+  lives = cfg.lives;
   timeLeft = ZEN_DURATION;
   lastTickSecond = ZEN_DURATION;
   slicedCount = 0;
@@ -761,6 +829,7 @@ function resetRoundState() {
   scoreVal.textContent = "0";
   bestVal.textContent = String(getBest(mode));
   comboBadge.classList.add("hidden");
+  updateDifficultyBadge();
   renderLives();
 
   if (mode === "zen") {
@@ -774,8 +843,9 @@ function resetRoundState() {
 }
 
 function renderLives() {
+  const maxLives = getDiffConfig().lives;
   livesDisplay.innerHTML = "";
-  for (let i = 0; i < MAX_LIVES; i++) {
+  for (let i = 0; i < maxLives; i++) {
     const span = document.createElement("span");
     span.className = "life-dot" + (i >= lives ? " lost" : "");
     span.textContent = "❤️";
@@ -899,17 +969,19 @@ function endGame(reasonTitle, reasonText) {
   gameOverOverlay.classList.remove("hidden");
 }
 
-// Spawning
+// Spawning (scaled by selected difficulty + elapsed time ramp)
 function spawnWave() {
-  const difficulty = Math.min(1, elapsedPlayTime / 65);
-  const count = Math.random() < 0.25 + difficulty * 0.45 ? 2 : 1;
-  const extraTriple = Math.random() < difficulty * 0.35 ? 1 : 0;
-  const total = count + extraTriple;
+  const cfg = getDiffConfig();
+  const ramp = Math.min(1, elapsedPlayTime / cfg.spawnRampSec);
+  const count = Math.random() < cfg.doubleChanceBase + ramp * cfg.doubleChanceRamp ? 2 : 1;
+  const extraTriple = Math.random() < ramp * cfg.tripleChanceRamp ? 1 : 0;
+  const extraQuad = difficultyLevel === "hard" && Math.random() < ramp * 0.25 ? 1 : 0;
+  const total = count + extraTriple + extraQuad;
 
   for (let i = 0; i < total; i++) {
     const roll = Math.random();
-    const bombChance = mode === "arcade" ? 0.14 + difficulty * 0.12 : 0;
-    const starChance = 0.08;
+    const bombChance = mode === "arcade" ? cfg.bombBase + ramp * cfg.bombRamp : 0;
+    const starChance = cfg.starChance;
 
     let type;
     let isBomb = false;
@@ -931,11 +1003,12 @@ function spawnWave() {
     const vx = centerBias + (Math.random() - 0.5) * 90;
 
     // Launch high enough to peak in upper 25–48% of viewport
-    const gravity = 820;
+    const gravity = cfg.gravity;
     const targetPeakY = height * (0.18 + Math.random() * 0.26);
     const rise = Math.max(180, height - targetPeakY);
     const vy = -Math.sqrt(2 * gravity * rise);
 
+    const mobileScale = width < 600 ? 0.88 : 1;
     fruits.push({
       x,
       y,
@@ -943,8 +1016,8 @@ function spawnWave() {
       vy,
       gravity,
       rotation: Math.random() * Math.PI * 2,
-      vRot: (Math.random() - 0.5) * 4.2,
-      radius: type.radius * (width < 600 ? 0.88 : 1),
+      vRot: (Math.random() - 0.5) * (difficultyLevel === "hard" ? 5.6 : 4.2),
+      radius: type.radius * mobileScale * cfg.fruitScale,
       type,
       isBomb,
       sliced: false,
@@ -1016,7 +1089,7 @@ function sliceFruit(fruit, sliceAngle) {
   if (comboCount > maxCombo) maxCombo = comboCount;
 
   const multiplier = comboCount >= 3 ? Math.min(4, Math.floor(comboCount / 2) + 1) : 1;
-  const gained = fruit.type.points * multiplier;
+  const gained = Math.round(fruit.type.points * multiplier * getDiffConfig().scoreMult);
   score += gained;
   scoreVal.textContent = String(score);
 
@@ -1162,8 +1235,11 @@ function update(dt) {
   spawnTimer -= worldDt;
   if (spawnTimer <= 0) {
     spawnWave();
-    const difficulty = Math.min(1, elapsedPlayTime / 65);
-    spawnTimer = Math.max(0.75, 1.55 - difficulty * 0.65) + Math.random() * 0.35;
+    const cfg = getDiffConfig();
+    const ramp = Math.min(1, elapsedPlayTime / cfg.spawnRampSec);
+    spawnTimer =
+      Math.max(cfg.spawnMin, cfg.spawnBase - ramp * (cfg.spawnBase - cfg.spawnMin)) +
+      Math.random() * 0.32;
   }
 
   // Check blade slice segment (active in POINT/PEACE/PALM motion, suppressed during FIST slow-mo & PINCH magnet)
@@ -1207,7 +1283,7 @@ function update(dt) {
         addPopup(Math.max(50, Math.min(width - 50, f.x)), height - 48, "MISS!", "#ff4757", 24);
         screenShake = Math.max(screenShake, 8);
         if (lives <= 0) {
-          endGame("Out of Lives", "Three missed fruits ended the run.");
+          endGame("Out of Lives", `All ${getDiffConfig().lives} lives used up on ${getDiffConfig().label} mode.`);
           return;
         }
       }
@@ -1665,7 +1741,21 @@ modeButtons.forEach((btn) => {
     btn.classList.add("active");
     btn.setAttribute("aria-checked", "true");
     mode = btn.dataset.mode;
-    bestVal.textContent = String(getBest(mode));
+    refreshBestLabels();
+  });
+});
+
+diffButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    diffButtons.forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-checked", "false");
+    });
+    btn.classList.add("active");
+    btn.setAttribute("aria-checked", "true");
+    difficultyLevel = btn.dataset.difficulty;
+    updateDifficultyBadge();
+    refreshBestLabels();
   });
 });
 
